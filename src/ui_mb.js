@@ -8,6 +8,9 @@
   const NUMS = new Set(['chFrom', 'chTo', 'length', 'dia', 'width']);
   const LABELS = new Set(['line', 'fromJn', 'toJn']);
 
+  const TT = (x) => ML.I18n.t(x);
+  const trCell = (c) => (typeof c === 'string' ? TT(c) : c);
+  const xl = (sheets) => WL.Xlsx.buildWorkbook(sheets.map((sh) => Object.assign({}, sh, { name: TT(sh.name), rows: sh.rows.map((r) => (Array.isArray(r) ? r.map(trCell) : Object.assign({}, r, { cells: r.cells.map(trCell) }))) })));
   const M = { entries: [], lockedBills: [], res: null, sel: null, editing: null, tab: 'entries', pin: null, audit: [], pinOk: false, pinFails: 0, pinBlockUntil: 0 };
 
   // ---------------- PIN for locked bills ----------------
@@ -29,6 +32,7 @@
     if (b === null) return false;
     if (a !== b) { UI.toast('दोनों PIN अलग थे — PIN नहीं बना', true); return false; }
     M.pin = ML.Pin.make(a);
+    UI.setDirty(true);
     M.audit.push({ at: new Date().toISOString(), action: 'PIN बनाया / बदला' });
     UI.toast('PIN बन गया');
     return true;
@@ -163,6 +167,7 @@
       set.delete(b); logPin('lock हटाया', b); UI.toast(`${b} का lock हटाया`);
     }
     M.lockedBills = [...set];
+    UI.setDirty(true);
     renderTables();
   });
 
@@ -228,6 +233,7 @@
     if (M.editing === null) M.entries.push(e); else M.entries[M.editing] = e;
     const idx = M.editing === null ? M.entries.length - 1 : M.editing;
     $('mbForm').hidden = true; M.editing = null; M.pinOk = false;
+    UI.setDirty(true);
     refresh();
     selectEntry(idx, true);
     const got = M.res.entries[idx];
@@ -242,6 +248,7 @@
       logPin('entry हटाई', old.bill, old, null);
     }
     M.entries.splice(i, 1);
+    UI.setDirty(true);
     $('mbForm').hidden = true; M.editing = null; M.sel = null; M.pinOk = false;
     refresh();
   });
@@ -261,6 +268,7 @@
       if (mode === 'replace') M.entries = M.entries.filter((e) => M.lockedBills.includes(e.bill));
       const blocked = items.filter((e) => M.lockedBills.includes(e.bill));
       M.entries.push(...items.filter((e) => !M.lockedBills.includes(e.bill)));
+      UI.setDirty(true);
       refresh();
       UI.toast(`${items.length - blocked.length} entries ली गईं${blocked.length ? `; ${blocked.length} lock वाले बिल की थीं — छोड़ीं` : ''}`);
     });
@@ -281,7 +289,7 @@
       ['Line No के साथ From Jn में line का दूसरा सिरा लिखें तो chainage उसी सिरे से गिना जाएगा।'],
       ['ROAD के लिए सड़क का प्रकार और चौड़ाई दें — क्षेत्रफल = लंबाई × चौड़ाई।'],
       ['दिनांक: dd-mm-yyyy। RA Bill: जिस बिल में मद गई।']];
-    const bytes = WL.Xlsx.buildWorkbook([{ name: 'MB', colWidths: H.map((h) => Math.max(10, Math.min(26, h.length + 2))), rows }, { name: 'कैसे भरें', colWidths: [100], rows: help }]);
+    const bytes = xl([{ name: 'MB', colWidths: H.map((h) => Math.max(10, Math.min(26, h.length + 2))), rows }, { name: 'कैसे भरें', colWidths: [100], rows: help }]);
     UI.download(`${UI.stem()}-MB-template.xlsx`, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   });
   $('mbExport').addEventListener('click', () => {
@@ -298,7 +306,7 @@
       for (const [t, v] of Object.entries(b.roadByType)) bRows.push([b.bill, 'ROAD', t, +v.len.toFixed(2), +v.area.toFixed(2)].map(safe));
     }
     const aRows = [{ cells: ['समय', 'काम', 'बिल', 'पहले', 'बाद में'], style: 1 }].concat(M.audit.map((x) => [x.at.replace('T', ' ').slice(0, 19), x.action, x.bill || '', x.before || '', x.after || ''].map(safe)));
-    const bytes = WL.Xlsx.buildWorkbook([{ name: 'Entries', rows: eRows }, { name: 'Line प्रगति', rows: lRows }, { name: 'RA Bill', rows: bRows }, { name: 'PIN-lock ब्योरा', rows: aRows }]);
+    const bytes = xl([{ name: 'Entries', rows: eRows }, { name: 'Line प्रगति', rows: lRows }, { name: 'RA Bill', rows: bRows }, { name: 'PIN-lock ब्योरा', rows: aRows }]);
     UI.download(`${UI.stem()}-MB-progress.xlsx`, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   });
   $('mbSaveProject').addEventListener('click', () => $('saveBase').click());
@@ -393,7 +401,7 @@
         const px = t.h * k;
         if (px < minTextPx) continue;
         c.save(); c.translate(X(t.x), Y(t.y)); c.rotate(-(t.rot || 0) * Math.PI / 180);
-        c.font = font(px); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t.text, 0, 0); c.restore();
+        c.font = font(px); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(TT(t.text), 0, 0); c.restore();
       }
     }
     c.restore();
@@ -403,12 +411,12 @@
     let y = mapY + 9 * mm;
     const tx = px0 + 5 * mm, fs = 3.4 * mm;
     c.fillStyle = '#0f172a'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-    c.font = font(fs * 1.6, true); c.fillText(panel && panel.title ? panel.title : 'माप पुस्तिका अंकन', tx, y); y += fs * 1.9;
+    c.font = font(fs * 1.6, true); c.fillText(TT(panel && panel.title ? panel.title : 'माप पुस्तिका अंकन'), tx, y); y += fs * 1.9;
     c.font = font(fs); c.fillStyle = '#334155';
     const wrap = (txt, maxW) => { const words = String(txt).split(' '); const out = []; let cur = ''; for (const w of words) { const t2 = cur ? cur + ' ' + w : w; if (c.measureText(t2).width > maxW && cur) { out.push(cur); cur = w; } else cur = t2; } if (cur) out.push(cur); return out; };
     for (const ln of wrap(S.fileName, panelW - 10 * mm)) { c.fillText(ln, tx, y); y += fs * 1.35; }
-    c.fillText(`बना: ${new Date().toISOString().slice(0, 10)} · MaapLekh`, tx, y); y += fs * 2.2;
-    c.font = font(fs * 1.15, true); c.fillStyle = '#0f172a'; c.fillText('संकेत', tx, y); y += fs * 1.6;
+    c.fillText(TT(`बना: ${new Date().toISOString().slice(0, 10)} · MaapLekh`), tx, y); y += fs * 2.2;
+    c.font = font(fs * 1.15, true); c.fillStyle = '#0f172a'; c.fillText(TT('संकेत'), tx, y); y += fs * 1.6;
     c.font = font(fs);
     const items = [ML.Marks.LAYERS.MB_PIPE_LAID];
     if (mk.roadKinds && mk.roadKinds.size) items.push(...mk.roadKinds.values());
@@ -430,14 +438,14 @@
         c.strokeStyle = d.hex; c.lineWidth = wk * mm * 2; c.beginPath(); c.moveTo(tx, y - fs * 0.35); c.lineTo(tx + 14 * mm, y - fs * 0.35); c.stroke();
       }
       c.fillStyle = '#0f172a';
-      const lines = wrap(d.title, panelW - 26 * mm);
+      const lines = wrap(TT(d.title), panelW - 26 * mm);
       lines.forEach((ln, i) => c.fillText(ln, tx + 17 * mm, y + i * fs * 1.25));
       y += fs * (1.25 * lines.length + 0.6);
     }
     y += fs;
-    c.font = font(fs * 1.15, true); c.fillText(panel && panel.heading ? panel.heading : 'सारांश', tx, y); y += fs * 1.6;
+    c.font = font(fs * 1.15, true); c.fillText(TT(panel && panel.heading ? panel.heading : 'सारांश'), tx, y); y += fs * 1.6;
     c.font = font(fs);
-    for (const ln of (panel && panel.lines ? panel.lines : summaryLines(mk, false))) for (const w of wrap(ln, panelW - 10 * mm)) { c.font = font(fs, /^#/.test(ln)); c.fillText(w.replace(/^#\s*/, ''), tx, y); y += fs * 1.35; }
+    for (const ln of (panel && panel.lines ? panel.lines : summaryLines(mk, false)).map(TT)) for (const w of wrap(ln, panelW - 10 * mm)) { c.font = font(fs, /^#/.test(ln)); c.fillText(w.replace(/^#\s*/, ''), tx, y); y += fs * 1.35; }
     const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.9));
     return { jpeg: new Uint8Array(await blob.arrayBuffer()), W, H, pw, ph };
   }
@@ -467,7 +475,7 @@
     ab.entries.forEach((e, i) => meas.push([i + 1, e.mb, e.page, e.item, e.date, e.type === 'PIPE' ? 'Pipe' : 'सड़क', e.line ? e.line : `${e.fromJn} → ${e.toJn}`, e.chFrom ?? '', e.chTo ?? '', r2(e.measured), e.dia ?? '', e.type === 'ROAD' ? ML.MB.roadKind(e.roadType).title : '', e.width ?? '', r2(e.area), e.pieces.map((p) => `${p.line} ${p.a.toFixed(2)}-${p.b.toFixed(2)}`).join('; '), e.msgs.map((x) => x.msg).join(' | ')].map(safe)));
     const lrows = [{ cells: ['Line', 'From', 'To', 'Dia', 'Design (m)', 'अब तक बिछी (m)', 'शेष (m)', '%'], style: 1 }];
     for (const no of ab.lines) { const s2 = M.res.lines.get(no); if (s2) lrows.push([s2.no, s2.from, s2.to, s2.dia ?? '', r2(s2.len), r2(s2.laidLen), r2(s2.balance), r2(s2.pct)].map(safe)); }
-    return WL.Xlsx.buildWorkbook([
+    return xl([
       { name: 'Abstract', colWidths: [5, 34, 7, 13, 14, 12, 12, 12, 14], rows },
       { name: 'माप विवरण', colWidths: [5, 8, 7, 6, 11, 7, 16, 8, 8, 10, 7, 14, 10, 12, 28, 40], rows: meas },
       { name: 'Lines', colWidths: [10, 10, 10, 7, 11, 13, 10, 7], rows: lrows }
@@ -575,5 +583,32 @@
     else UI.toast(`Line ${line.no}: अभी कोई MB entry नहीं`);
   };
 
+  // ---------------- guide (opens at start) and the made-up sample ----------------
+  const GUIDE_KEY = 'maaplekh.guide.hide';
+  const showGuide = () => { $('guideNoShow').checked = localStorage.getItem(GUIDE_KEY) === '1'; $('guide').hidden = false; };
+  const closeGuide = () => { localStorage.setItem(GUIDE_KEY, $('guideNoShow').checked ? '1' : '0'); $('guide').hidden = true; };
+  $('helpBtn').addEventListener('click', showGuide);
+  $('guideClose').addEventListener('click', closeGuide);
+  $('guide').addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeGuide(); });
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const putFile = (id, file) => { const dt = new DataTransfer(); dt.items.add(file); const el = $(id); el.files = dt.files; el.dispatchEvent(new Event('change')); };
+  $('guideSample').addEventListener('click', async () => {
+    if (S.dirty && !confirm('अभी के बिना सहेजे बदलाव हट जाएँगे। नमूना खोलें?')) return;
+    closeGuide();
+    setMode('base');
+    putFile('drawingFile', new File([ML.Sample.dxf()], TT('नमूना-network.dxf')));
+    await pause(500);
+    $('buildNet').click(); await pause(300);
+    $('pasteBox').value = ML.Sample.pipeTable; $('pasteRead').click(); await pause(300);
+    $('runLink').click(); await pause(400);
+    if (!$('lockBase').checked) { $('lockBase').checked = true; $('lockBase').dispatchEvent(new Event('change')); }
+    M.entries = []; M.lockedBills = []; M.audit = []; M.pin = null;
+    setMode('mb');
+    putFile('mbFile', new File([ML.Sample.mbRows(ML.MB.TEMPLATE_HEADERS)], TT('नमूना-MB.tsv')));
+    await pause(500);
+    UI.toast('नमूना खुला: बनाई हुई drawing, pipe table और 8 MB entries (असली जगह नहीं)। अब tabs, नक्शा, Abstract और Drawing आज़माएँ।');
+  });
+
   setMode('base');
+  if (localStorage.getItem(GUIDE_KEY) !== '1') showGuide();
 })();

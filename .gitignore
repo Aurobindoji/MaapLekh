@@ -7,3 +7,13 @@ node_modules/
 *-MB-progress.xlsx
 *-MB-template.xlsx
 *-linking-report.csv
+web-dist/
+src-tauri/target/
+src-tauri/gen/
+node_modules/
+dist/
+
+# local notes (never published)
+HANDOVER*.md
+build_log.txt
+icon-source.png

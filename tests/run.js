@@ -280,6 +280,7 @@ const ctxBase = {
   }
 };
 require('./test_marks.js')(test, near, ctxBase);
+require('./test_i18n.js')(test);
 require('./test_mb.js')(test, near, {
   base: async () => {
     const { parsed, network } = load();

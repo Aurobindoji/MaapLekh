@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>MaapLekh — माप लेख</title>
-<link rel="stylesheet" href="styles/app.css?v=0.5.1">
+<link rel="stylesheet" href="styles/app.css?v=0.6.2">
 </head>
 <body>
 <header>
@@ -15,7 +15,10 @@
     <button id="modeMb">2 · माप पुस्तिका (MB)</button>
   </nav>
   <div class="spacer"></div>
-  <label class="btn ghost">Base खोलें<input id="openBase" type="file" accept=".json" hidden></label>
+  <span id="dirtyMark" class="dirty" hidden title="बदलाव अभी सहेजे नहीं गए">● बिना सहेजे बदलाव</span>
+  <button id="langBtn" class="btn ghost" title="हिन्दी / English">EN</button>
+  <button id="helpBtn" class="btn ghost">मदद / Guide</button>
+  <label class="btn ghost">Base / Project खोलें<input id="openBase" type="file" accept=".json" hidden></label>
 </header>
 <main>
   <aside id="panel">
@@ -214,6 +217,92 @@
   </div>
 </main>
 
+<div id="guide" class="modal" hidden>
+  <div class="box guide">
+    <div class="ghead"><h3>MaapLekh — माप लेख: कैसे इस्तेमाल करें</h3><button id="guideLang" class="btn small ghost" title="हिन्दी / English">EN</button></div>
+    <div class="gscroll" data-lang="hi">
+      <p>माप पुस्तिका (MB) में लिखी pipe laying और सड़क मरम्मत को design drawing पर अपने-आप अंकित करता है, और RA Bill का
+      abstract व अंकित drawing बनाता है। सब कुछ इसी कंप्यूटर पर होता है — कोई file internet पर नहीं जाती।</p>
+      <h4>1 · Base (ऊपर "1 · Base")</h4>
+      <ol>
+        <li><b>Drawing</b>: designer की network drawing — DXF या vector PDF। Pipe layers अपने-आप चुनी जाती हैं (PIPE150 जैसी);
+          ज़रूरत हो तो बदलें। "Network बनाएं"।</li>
+        <li><b>Pipe / Junction table</b> (हो तो): Excel / CSV, या Excel से copy करके paste। न हो तो Line No / Junction No
+          drawing के texts से लिए जाते हैं (P-23, J-14, L-45m, D-150mm)।</li>
+        <li><b>जोड़ें</b>: हर Line No drawing की line से जुड़ता है। <span class="dot ok"></span> ठीक, <span class="dot warn"></span> चेतावनी
+          (लंबाई का अंतर आदि), <span class="dot error"></span> नहीं जुड़ी — इसे नक्शे पर click करके हाथ से जोड़ें।</li>
+        <li>सब ठीक लगे तो <b>Base lock</b> करें और "Base सहेजें"।</li>
+      </ol>
+      <h4>2 · माप पुस्तिका (ऊपर "2 · माप पुस्तिका")</h4>
+      <ol>
+        <li>"Excel template" लें, MB की entries भरें, "MB Excel / CSV डालें" — या "+ नई entry" form।</li>
+        <li>हर entry: MB / पृष्ठ / मद, दिनांक, PIPE या ROAD, Line No <i>या</i> From Jn + To Jn, chainage से–तक या केवल लंबाई,
+          Dia, सड़क का प्रकार और चौड़ाई, RA Bill।</li>
+        <li>जाँच अपने-आप: अधिक माप, दोहरा माप, बिना pipe सड़क मरम्मत, Dia अंतर, गलत Line / Jn। चेतावनी वाली entries देखें।</li>
+        <li>नक्शे पर: बिछी pipe हरी, सड़क मरम्मत प्रकार के रंग / hatch में, pipe के बगल में।</li>
+      </ol>
+      <h4>3 · अंकित drawing और RA Bill</h4>
+      <ol>
+        <li>"अंकित drawing": DXF (AutoCAD में designer की drawing पर 0,0 पर Insert / Xref करें) या PDF (छपाई के लिए)।</li>
+        <li>"RA Bill" तालिका: हर बिल का <b>Abstract</b> (Excel: पिछला / इस बिल / अब तक) और <b>Drawing</b> (PDF)।</li>
+        <li>बिल पूरा हो तो उसे <b>lock</b> करें — पहली बार 4 अंकों का PIN बनेगा।</li>
+      </ol>
+      <h4 class="warnh">⚠ ज़रूरी चेतावनियाँ</h4>
+      <ul class="warnl">
+        <li><b>App अपने-आप नहीं सहेजता।</b> काम के बाद "Project सहेजें"। ऊपर लाल "● बिना सहेजे बदलाव" दिखे तो सहेजें।</li>
+        <li><b>Base बदलने पर MB की जगहें बदल सकती हैं।</b> MB entries डालने से पहले base lock करें।</li>
+        <li><b>PDF drawing का scale जाँचें</b>: drawing में लिखी लंबाई (L-..m) रेखा की लंबाई से मिलनी चाहिए; न मिले तो app scale सुझाता है।</li>
+        <li><b>अपने-आप जोड़ना हर line पर सही नहीं होता</b> — चेतावनी वाली lines नक्शे पर देखकर पक्का करें।</li>
+        <li><b>भुगतान से पहले मात्राएँ खुद जाँचें।</b> यह app सहायक है; माप और भुगतान की ज़िम्मेदारी मापने / जाँचने वाले अधिकारी की है।</li>
+        <li><b>PIN भूलने पर वापस नहीं मिलता।</b> PIN गलती से होने वाले बदलाव रोकता है; project file हाथ से बदलने वाले को नहीं।</li>
+        <li>PDF image वाली है (छपाई के लिए); नापने / बदलने के लिए DXF लें। App में बनी files <b>Downloads\MaapLekh</b> में जाती हैं
+          (browser में चलाने पर browser के Downloads में)।</li>
+      </ul>
+    </div>
+    <div class="gscroll" data-lang="en" hidden>
+      <p>MaapLekh marks the pipe laying and road restoration written in the measurement book (MB) on the design drawing,
+      and makes the RA Bill abstract and the marked drawing. Everything runs on this computer — no file goes to the internet.</p>
+      <h4>1 · Base (top: "1 · Base")</h4>
+      <ol>
+        <li><b>Drawing</b>: the designer's network drawing — DXF or vector PDF. Pipe layers are chosen automatically (like PIPE150);
+          change them if needed. Then "Build network".</li>
+        <li><b>Pipe / junction table</b> (if you have them): Excel / CSV, or copy from Excel and paste. Without them the Line Nos / Junction Nos
+          come from the drawing texts (P-23, J-14, L-45m, D-150mm).</li>
+        <li><b>Link</b>: every Line No is tied to its drawing line. <span class="dot ok"></span> OK, <span class="dot warn"></span> warning
+          (length difference etc.), <span class="dot error"></span> not linked — link it by hand by clicking on the map.</li>
+        <li>When all looks right, <b>lock the base</b> and "Save base".</li>
+      </ol>
+      <h4>2 · Measurement book (top: "2 · Measurement book")</h4>
+      <ol>
+        <li>Get the "Excel template", fill in the MB entries, "Load MB Excel / CSV" — or use the "+ New entry" form.</li>
+        <li>Each entry: MB / page / item, date, PIPE or ROAD, Line No <i>or</i> From Jn + To Jn, chainage from–to or only a length,
+          dia, road type and width, RA Bill.</li>
+        <li>Automatic checks: over-measure, double measure, road restoration without pipe, dia difference, wrong line / junction. Look at entries with warnings.</li>
+        <li>On the map: laid pipe green, road restoration in its type's colour / hatch beside the pipe.</li>
+      </ol>
+      <h4>3 · Marked drawing and RA Bill</h4>
+      <ol>
+        <li>"Marked drawing": DXF (insert / xref at 0,0 on the designer's drawing in AutoCAD) or PDF (for printing).</li>
+        <li>"RA Bill" table: each bill's <b>Abstract</b> (Excel: previous / this bill / to date) and <b>Drawing</b> (PDF).</li>
+        <li>When a bill is final, <b>lock</b> it — the first time a 4-digit PIN is made.</li>
+      </ol>
+      <h4 class="warnh">⚠ Important warnings</h4>
+      <ul class="warnl">
+        <li><b>The app does not save by itself.</b> After work, "Save project". If the red "● Unsaved changes" shows at the top, save.</li>
+        <li><b>Changing the base can move MB places.</b> Lock the base before entering MB entries.</li>
+        <li><b>Check the scale of a PDF drawing</b>: lengths written in the drawing (L-..m) should match the drawn lines; if not, the app suggests a scale.</li>
+        <li><b>Automatic linking is not right on every line</b> — check the lines with warnings on the map.</li>
+        <li><b>Check the quantities yourself before payment.</b> This app assists; responsibility for measurement and payment stays with the measuring / checking officer.</li>
+        <li><b>A forgotten PIN cannot be recovered.</b> The PIN stops changes by mistake; it does not stop someone editing the project file by hand.</li>
+        <li>The PDF is an image (for printing); for measuring / editing take the DXF. Files made in the app go to <b>Downloads\MaapLekh</b>
+          (in a browser, to the browser's Downloads).</li>
+      </ul>
+    </div>
+    <label class="check"><input id="guideNoShow" type="checkbox"> शुरू में यह guide फिर न दिखाएँ (ऊपर "मदद" से कभी भी खोलें)</label>
+    <div class="row wrap"><button id="guideSample" class="btn">नमूने से आज़माएँ</button><button id="guideClose" class="btn primary">शुरू करें</button></div>
+  </div>
+</div>
+
 <div id="pinDlg" class="modal" hidden>
   <div class="box">
     <h3 id="pinTitle">PIN</h3>
@@ -224,22 +313,25 @@
   </div>
 </div>
 
-<script src="vendor/waterlite/src/core/spatial.js?v=0.5.1"></script>
-<script src="vendor/waterlite/src/io/xlsx_builder.js?v=0.5.1"></script>
-<script src="vendor/waterlite/src/io/dxf_reader.js?v=0.5.1"></script>
-<script src="vendor/waterlite/src/io/dxf_finalize.js?v=0.5.1"></script>
-<script src="vendor/waterlite/src/io/dxf_parser.js?v=0.5.1"></script>
-<script src="vendor/waterlite/src/io/pdf_core.js?v=0.5.1"></script>
-<script src="vendor/waterlite/src/io/pdf_parser.js?v=0.5.1"></script>
-<script src="src/geom.js?v=0.5.1"></script>
-<script src="src/tables.js?v=0.5.1"></script>
-<script src="src/linker.js?v=0.5.1"></script>
-<script src="src/mb.js?v=0.5.1"></script>
-<script src="src/pin.js?v=0.5.1"></script>
-<script src="src/ui.js?v=0.5.1"></script>
-<script src="src/marks.js?v=0.5.1"></script>
-<script src="src/dxf_out.js?v=0.5.1"></script>
-<script src="src/pdf_out.js?v=0.5.1"></script>
-<script src="src/ui_mb.js?v=0.5.1"></script>
+<script src="vendor/waterlite/src/core/spatial.js?v=0.6.2"></script>
+<script src="vendor/waterlite/src/io/xlsx_builder.js?v=0.6.2"></script>
+<script src="vendor/waterlite/src/io/dxf_reader.js?v=0.6.2"></script>
+<script src="vendor/waterlite/src/io/dxf_finalize.js?v=0.6.2"></script>
+<script src="vendor/waterlite/src/io/dxf_parser.js?v=0.6.2"></script>
+<script src="vendor/waterlite/src/io/pdf_core.js?v=0.6.2"></script>
+<script src="vendor/waterlite/src/io/pdf_parser.js?v=0.6.2"></script>
+<script src="src/geom.js?v=0.6.2"></script>
+<script src="src/tables.js?v=0.6.2"></script>
+<script src="src/linker.js?v=0.6.2"></script>
+<script src="src/i18n.js?v=0.6.2"></script>
+<script src="src/mb.js?v=0.6.2"></script>
+<script src="src/pin.js?v=0.6.2"></script>
+<script src="src/ui.js?v=0.6.2"></script>
+<script src="src/sample.js?v=0.6.2"></script>
+<script src="src/marks.js?v=0.6.2"></script>
+<script src="src/dxf_out.js?v=0.6.2"></script>
+<script src="src/pdf_out.js?v=0.6.2"></script>
+<script src="src/ui_mb.js?v=0.6.2"></script>
+<script src="src/ui_lang.js?v=0.6.2"></script>
 </body>
 </html>

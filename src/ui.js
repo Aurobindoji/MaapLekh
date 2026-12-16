@@ -26,11 +26,38 @@
     await new Promise((r) => setTimeout(r, 30));
     try { return await fn(); } catch (e) { console.error(e); toast('गड़बड़ी: ' + (e && e.message ? e.message : e), true); return null; } finally { $('busy').hidden = true; }
   }
-  function download(name, text, type) {
+  // Desktop app (Tauri): saved into Downloads\MaapLekh by the app, never over an existing file. Browser: a download.
+  const tauri = () => (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ? window.__TAURI__.core.invoke : null;
+  function toB64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function browserDownload(name, data, type) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: type || 'application/octet-stream' }));
+    a.href = URL.createObjectURL(new Blob([data], { type: type || 'application/octet-stream' }));
     a.download = name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  function download(name, data, type) {
+    const invoke = tauri();
+    if (!invoke) { browserDownload(name, data, type); return Promise.resolve(null); }
+    const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : (data instanceof Uint8Array ? data : new Uint8Array(data));
+    return invoke('save_file', { name, b64: toB64(bytes) }).then((r) => {
+      if (r && r.ok) { toast(`सहेजी: ${r.path}`); return r.path; }
+      toast(`सहेज नहीं सकी: ${(r && r.error) || '?'} — browser download से`, true);
+      browserDownload(name, data, type); return null;
+    }).catch((e) => { toast('सहेज नहीं सकी: ' + e, true); browserDownload(name, data, type); return null; });
+  }
+
+  // Unsaved changes: mark in the header, warn before closing
+  function setDirty(v) { S.dirty = !!v; const m = document.getElementById('dirtyMark'); if (m) m.hidden = !S.dirty; }
+  window.addEventListener('beforeunload', (ev) => { if (S.dirty && !tauri()) { ev.preventDefault(); ev.returnValue = ''; } });
+  if (window.__TAURI__ && window.__TAURI__.event) {
+    window.__TAURI__.event.listen('maaplekh-close-requested', () => {
+      if (!tauri()) return;
+      if (!S.dirty || confirm('कुछ बदलाव सहेजे नहीं गए हैं। बिना सहेजे बंद करें?\n(रद्द दबाकर "Project सहेजें" करें)')) tauri()('quit_app');
+    });
   }
   const stem = () => (S.fileName || 'project').replace(/\.[^.]+$/, '');
 
@@ -89,6 +116,7 @@
     if (!pipeLayers.length) { toast('कम से कम एक pipe layer चुनें', true); return; }
     S.unitScale = Number($('unitScale').value) || 1;
     S.network = WL.DxfParser.buildNetworkFromDXF(S.parsed, { pipeLayers, unitScale: S.unitScale });
+    setDirty(true);
     if (!S.network || !S.network.ok) { toast('Network नहीं बन सका', true); S.network = null; return; }
     const L = S.network.links.reduce((s, l) => s + ML.Geom.length(l.pts), 0);
     $('netInfo').textContent = `${S.network.nodes.length} junctions, ${S.network.links.length} टुकड़े, कुल ${(L / 1000).toFixed(3)} km`;
@@ -134,6 +162,7 @@
   // ---------------- 3. linking ----------------
   $('runLink').addEventListener('click', () => busy(async () => {
     if (S.base && S.base.locked) { toast('Base lock है — पहले lock हटाएँ', true); return; }
+    setDirty(true);
     S.base = ML.Linker.buildBase({
       parsed: S.parsed, network: S.network, unitScale: S.unitScale, pipes: S.pipes, junctions: S.junctions,
       opts: { textRadius: Number($('optText').value) || null, jnTol: Number($('optJn').value) || 1, lenTolPct: Number($('optLen').value) || 2 }
@@ -245,10 +274,12 @@
     if (!r.ok) { toast(r.msg, true); return; }
     endPick(); renderStats(); renderTables(); draw();
     toast(`${S.sel} हाथ से जोड़ी गई`);
+    setDirty(true);
   });
 
   // ---------------- 4. save / open / lock ----------------
   $('lockBase').addEventListener('change', (ev) => {
+    setDirty(true);
     if (!S.base) return;
     if (ev.target.checked && S.base.stats.error > 0 && !confirm(`${S.base.stats.error} lines अभी नहीं जुड़ीं। फिर भी lock करें?`)) { ev.target.checked = false; return; }
     S.base.locked = ev.target.checked;
@@ -257,7 +288,7 @@
     $('runLink').disabled = S.base.locked || !S.network;
     renderManual();
   });
-  $('saveBase').addEventListener('click', () => {
+  $('saveBase').addEventListener('click', async () => {
     const b = S.base;
     const doc = {
       app: 'MaapLekh', kind: 'base', version: 1, saved: new Date().toISOString(),
@@ -267,15 +298,16 @@
       base: b
     };
     if (hooks.serialize) { const mb = hooks.serialize(); if (mb) { doc.mb = mb; doc.kind = 'project'; } }
-    download(`${stem()}.maaplekh-base.json`, JSON.stringify(doc), 'application/json');
+    const ok = await download(`${stem()}.maaplekh-base.json`, JSON.stringify(doc), 'application/json');
+    if (ok !== false) setDirty(false);
   });
   $('saveReport').addEventListener('click', () => {
     const b = S.base;
     const q = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const out = ['Line No,From,To,Dia,Table Length (m),Drawing Length (m),Diff %,Matched by,Status,Notes'];
-    for (const l of b.lines) out.push([l.no, l.from, l.to, l.dia ?? '', f2(l.designLen), f2(l.geomLen), l.lenDiffPct !== undefined ? l.lenDiffPct.toFixed(2) : '', l.match, l.status, l.notes.join('; ')].map(q).join(','));
+    for (const l of b.lines) out.push([l.no, l.from, l.to, l.dia ?? '', f2(l.designLen), f2(l.geomLen), l.lenDiffPct !== undefined ? l.lenDiffPct.toFixed(2) : '', l.match, l.status, ML.I18n.t(l.notes.join('; '))].map(q).join(','));
     out.push('', 'Level,Problem');
-    for (const i of b.issues) out.push([i.level, i.msg].map(q).join(','));
+    for (const i of b.issues) out.push([i.level, ML.I18n.t(i.msg)].map(q).join(','));
     download(`${stem()}-linking-report.csv`, '﻿' + out.join('\r\n'), 'text/csv');
   });
   $('openBase').addEventListener('change', async (ev) => {
@@ -294,6 +326,7 @@
       $('runLink').disabled = true;
       fitView(); renderAll();
       if (hooks.open) hooks.open(doc);
+      setDirty(false);
     });
   });
 
@@ -337,7 +370,7 @@
     ctx.clearRect(0, 0, w, h);
     if (!S.network) {
       ctx.fillStyle = '#94a3b8'; ctx.font = '15px "Segoe UI", "Nirmala UI", sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('बाईं ओर से drawing खोलें, या पहले सहेजी Base', w / 2, h / 2);
+      ctx.fillText(ML.I18n.t('बाईं ओर से drawing खोलें, या पहले सहेजी Base'), w / 2, h / 2);
       return;
     }
     const b = S.base;
@@ -446,6 +479,7 @@
   }
 
   function renderAll() { renderStats(); renderTables(); renderManual(); draw(); for (const h of hooks.baseChanged) h(); }
-  window.MLUI = { S, hooks, draw, fitBox, fitView, zoomTo, toast, busy, download, esc, f2, sx, sy, wx, wy, ctx, path, stem, renderAll };
+  if (tauri()) tauri()('page_ready').catch(() => {});
+  window.MLUI = { S, hooks, setDirty, draw, fitBox, fitView, zoomTo, toast, busy, download, esc, f2, sx, sy, wx, wy, ctx, path, stem, renderAll };
   resize();
 })();

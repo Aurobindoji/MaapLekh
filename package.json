@@ -1,0 +1,15 @@
+{
+  "name": "maaplekh",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MaapLekh — marks measurement-book (MB) entries on water network drawings; offline",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "test": "node tests/run.js",
+    "prepare:web": "node scripts/prepare-web.js",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

@@ -98,3 +98,13 @@ td.msg .error { color: var(--err); } td.msg .warn { color: #b45309; }
 .modal h3 { margin: 0 0 6px; font-size: 16px; }
 #pinInput { font-size: 26px; letter-spacing: 12px; text-align: center; width: 100%; margin: 12px 0 4px; }
 .modal .err { color: var(--err); min-height: 18px; font-size: 13px; }
+.modal .box.guide { width: min(820px, 94vw); max-height: 92vh; display: flex; flex-direction: column; }
+.gscroll { overflow-y: auto; padding-right: 6px; font-size: 13.5px; line-height: 1.5; }
+.gscroll h4 { margin: 12px 0 4px; font-size: 14px; }
+.gscroll ol, .gscroll ul { margin: 4px 0; padding-left: 22px; }
+.warnh { color: var(--err); }
+.warnl li { margin: 3px 0; }
+.dirty { color: #fca5a5; font-size: 13px; }
+#pinDlg { z-index: 60; }
+.ghead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ghead h3 { margin: 0 0 6px; }

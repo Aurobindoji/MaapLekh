@@ -1,14 +1,42 @@
 # MaapLekh — माप लेख
 
-माप पुस्तिका (MB) की entries को water network की design drawing पर अपने-आप अंकित करने का offline app।
-बिछी pipe एक रंग में और सड़क मरम्मत दूसरे रंग में; साथ में line-wise प्रगति और RA Bill का सार।
+माप पुस्तिका (MB) में लिखी pipe laying और सड़क मरम्मत को water network की design drawing पर अपने-आप अंकित करने का
+offline app — बिछी pipe एक रंग में, सड़क मरम्मत प्रकार के रंग / hatch में; साथ में line-wise प्रगति, RA Bill abstract
+और अंकित drawing (DXF / PDF)। Hindi / English दोनों।
 
-**अभी: पड़ाव 1 (Base) + 2 (MB entries) + 3 (अंकित DXF / PDF) + 4 (सड़क मरम्मत प्रकार-वार) + 5 (RA Bill पैकेज)**।
+*An offline app that marks the pipe laying and road restoration written in a measurement book (MB) on the water network
+design drawing, and makes line progress, RA bill abstracts and marked drawings (DXF / PDF). Hindi and English.*
 
-## चलाना
-`index.html` को Chrome / Edge में खोलें (internet नहीं चाहिए)। Tests: `node tests/run.js`।
+## Download / install (Windows 10 / 11)
+[Releases](../../releases) से:
+- **MaapLekh_x.y.z_x64-setup.exe** — installer (सिर्फ़ आपके user के लिए install, admin नहीं चाहिए)।
+- **MaapLekh-portable-x.y.z.exe** — बिना install, सीधे चलाएँ।
 
-## पड़ाव 1 में क्या है
+ये files signed नहीं हैं, इसलिए Windows **SmartScreen** "Windows protected your PC" दिखा सकता है: *More info → Run anyway*।
+App को Microsoft Edge **WebView2** चाहिए (Windows 10 / 11 में पहले से होता है; न हो तो installer उसे ले आता है)।
+Browser में भी चलता है: `index.html` को Chrome / Edge में खोलें।
+
+App में बनी files **Downloads\MaapLekh** में सहेजी जाती हैं (पुरानी file कभी नहीं मिटती — नई "(1)" नाम से)।
+
+## ⚠ ज़रूरी चेतावनियाँ / Important
+- App अपने-आप नहीं सहेजता — "Project सहेजें"; बिना सहेजे बंद करने पर app पूछता है। / *The app does not save by itself.*
+- MB entries डालने से पहले base lock करें; base बदलने पर MB की जगहें बदल सकती हैं। / *Lock the base before entering MB.*
+- PDF drawing का scale जाँचें; अपने-आप जोड़ना हर line पर सही नहीं होता — चेतावनी वाली lines देखें। / *Check scale and warnings.*
+- भुगतान से पहले मात्राएँ खुद जाँचें — यह app सहायक है; माप और भुगतान की ज़िम्मेदारी मापने / जाँचने वाले अधिकारी की है।
+  / *Check quantities yourself before payment; responsibility stays with the measuring / checking officer.*
+- PIN भूलने पर वापस नहीं मिलता; PIN गलती से बदलाव रोकता है, project file हाथ से बदलने वाले को नहीं। / *A forgotten PIN cannot be recovered.*
+- सब कुछ इसी कंप्यूटर पर — कोई file internet पर नहीं जाती। / *Nothing leaves the computer.*
+
+App खुलते ही पूरी guide दिखती है ("मदद / Guide" से कभी भी), और "नमूने से आज़माएँ" एक बनाई हुई drawing (असली जगह नहीं) से
+पूरा काम दिखाता है।
+
+## Licence
+GPL-3.0 (`LICENSE`)। DXF / PDF पढ़ने वाला हिस्सा WaterLite (MIT) से है — `vendor/waterlite/` (उसका `LICENSE` और `VENDORED.md`)।
+
+## Developers
+Tests: `node tests/run.js`। Desktop build: Tauri 2 (`src-tauri/`), `npm run build` (Rust + Tauri CLI चाहिए)।
+
+## 1 · Base
 1. **Drawing**: DXF या vector PDF (WaterLite का parser, `vendor/waterlite`)। Pipe layers अपने-आप चुनी जाती हैं; scale बदला जा सकता है।
 2. **Tables (वैकल्पिक)**: Excel (.xlsx), CSV, या Excel से paste। शीर्षक पहचान: Label / Start Node / Stop Node / Length /
    Diameter / Material; junction: Label / X / Y / Elevation (हिंदी शीर्षक भी: लाइन सं, से, तक, लंबाई, व्यास)।
@@ -22,7 +50,7 @@
    table के X,Y और drawing के label में टकराव, drawing की बची lines। PDF के लिए: table की लंबाइयों से scale का सुझाव।
 5. **सहेजें**: Base (.json, network सहित), जाँच रिपोर्ट (CSV), Base lock।
 
-## पड़ाव 2 (माप पुस्तिका) में क्या है
+## 2 · माप पुस्तिका (MB)
 - ऊपर "2 · माप पुस्तिका (MB)"। Excel template डाउनलोड करें, भरकर डालें, या "+ नई entry" form।
 - हर entry: MB No / पृष्ठ / मद, दिनांक, प्रकार (PIPE / ROAD), Line No **या** From Jn + To Jn (कई lines पार),
   chainage से–तक या केवल लंबाई (तब उसी line पर पिछली entry के बाद से), Dia, सड़क का प्रकार + चौड़ाई, RA Bill।
@@ -33,7 +61,7 @@
 - नक्शे पर झलक: बिछी pipe हरी, सड़क मरम्मत नारंगी (बगल में), चुनी entry गुलाबी।
 - सहेजें: Project (.json: base + entries + बिल lock), Entries + प्रगति + RA Bill (Excel)।
 
-## पड़ाव 3 (अंकित drawing) में क्या है
+## 3 · अंकित drawing
 - "माप पुस्तिका" भाग में "अंकित drawing": किन बिलों की entries, MB संदर्भ / Line-Junction No लिखें या नहीं,
   हर बिल की अलग layer, अक्षर की ऊँचाई, सड़क मरम्मत की pipe से दूरी, PDF कागज़ (A3–A0)।
 - **DXF** (R12): layers DESIGN, DESIGN_LABELS, MB_PIPE_LAID (हरा), MB_ROAD_REST (नारंगी, pipe के बगल में),
@@ -42,7 +70,7 @@
 - **PDF**: एक पन्ना, बाईं ओर नक्शा (drawing की बाकी रेखाएँ हल्की), दाईं ओर शीर्षक, संकेत और सारांश (हिंदी में)।
   यह image वाली PDF है (छपाई के लिए); नापने / बदलने के लिए DXF लें।
 
-## पड़ाव 4 (सड़क मरम्मत) में क्या है
+## 4 · सड़क मरम्मत, प्रकार-वार
 - सड़क मरम्मत pipe के दाईं ओर एक पट्टी (band): चौड़ाई = MB की चौड़ाई, पर कम से कम "पट्टी की कम से कम चौड़ाई"।
 - प्रकार अपने-आप पहचाने जाते हैं ("C.C.", "cc road", "सीसी" → CC; "bitumen", "डामर" → BT; "gitti" → WBM;
   "kharanja", "ईंट" → खड़ंजा; interlocking / paver) और RA Bill सार में एक साथ गिने जाते हैं।
@@ -50,7 +78,7 @@
   CC आड़ी रेखाएँ, BT तिरछी, Interlocking जाली, WBM छोटे निशान, खड़ंजा ईंट जैसा। PDF में हल्का भराव + वही hatch,
   संकेत में हर प्रकार का नमूना। "प्रकार-वार" बंद करें तो एक ही MB_ROAD_REST layer (सिर्फ़ पट्टी)।
 
-## पड़ाव 5 (RA Bill पैकेज) में क्या है
+## 5 · RA Bill पैकेज
 - "RA Bill" तालिका में हर बिल के आगे **Abstract** और **Drawing**। बिल क्रम अपने-आप: RA-1, RA-2 … RA-10।
 - **Abstract (Excel)**, तीन sheets:
   - Abstract: हर मद (Pipe Dia-वार m, सड़क प्रकार-वार m²) — Design मात्रा, पिछले बिल तक, इस बिल में, अब तक
@@ -81,5 +109,8 @@
 - `src/pin.js` — PIN: SHA-256 (salt), जाँच, गलत PIN पर रुकावट
 - `src/dxf_out.js`, `src/pdf_out.js` — DXF (R12) और एक पन्ने की PDF
 - `src/ui.js`, `index.html`, `styles/app.css` — page
+- `src/i18n.js`, `src/ui_lang.js` — Hindi / English (अनुवाद-कोश; page पर हर text अपने-आप)
+- `src/sample.js` — "नमूने से आज़माएँ" की बनाई हुई drawing और entries
+- `src-tauri/`, `scripts/prepare-web.js` — Windows desktop app (Tauri 2): Downloads\MaapLekh में सहेजना, बंद करते समय पूछना
 - `vendor/waterlite/` — WaterLite (MIT) के DXF / PDF parser, एक fix के साथ (VENDORED.md)
 - `samples/` — छोटी नमूना drawing (DXF, PDF) और tables (xlsx)
