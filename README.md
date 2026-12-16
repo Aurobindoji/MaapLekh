@@ -3,7 +3,7 @@
 माप पुस्तिका (MB) की entries को water network की design drawing पर अपने-आप अंकित करने का offline app।
 बिछी pipe एक रंग में और सड़क मरम्मत दूसरे रंग में; साथ में line-wise प्रगति और RA Bill का सार।
 
-**अभी: पड़ाव 1 (Base) + 2 (MB entries) + 3 (अंकित DXF / PDF) + 4 (सड़क मरम्मत प्रकार-वार)**।
+**अभी: पड़ाव 1 (Base) + 2 (MB entries) + 3 (अंकित DXF / PDF) + 4 (सड़क मरम्मत प्रकार-वार) + 5 (RA Bill पैकेज)**।
 
 ## चलाना
 `index.html` को Chrome / Edge में खोलें (internet नहीं चाहिए)। Tests: `node tests/run.js`।
@@ -49,6 +49,18 @@
 - हर प्रकार की अपनी DXF layer (MB_ROAD_CC, _BT, _IL, _WBM, _BRICK, _OTHER), रंग और hatch:
   CC आड़ी रेखाएँ, BT तिरछी, Interlocking जाली, WBM छोटे निशान, खड़ंजा ईंट जैसा। PDF में हल्का भराव + वही hatch,
   संकेत में हर प्रकार का नमूना। "प्रकार-वार" बंद करें तो एक ही MB_ROAD_REST layer (सिर्फ़ पट्टी)।
+
+## पड़ाव 5 (RA Bill पैकेज) में क्या है
+- "RA Bill" तालिका में हर बिल के आगे **Abstract** और **Drawing**। बिल क्रम अपने-आप: RA-1, RA-2 … RA-10।
+- **Abstract (Excel)**, तीन sheets:
+  - Abstract: हर मद (Pipe Dia-वार m, सड़क प्रकार-वार m²) — Design मात्रा, पिछले बिल तक, इस बिल में, अब तक
+    (formula), शेष (formula), सड़क की लंबाई;
+  - माप विवरण: इस बिल की हर MB entry (MB / पृष्ठ / मद, दिनांक, Line / Jn, chainage, लंबाई, Dia, सड़क, चौड़ाई,
+    क्षेत्रफल, जाँच);
+  - Lines: इस बिल में छुई lines की अब तक की प्रगति।
+- **Drawing (PDF)**: इस बिल का काम चमकीले रंग और MB labels के साथ, पिछले बिलों का काम हल्के रंग में (अलग layers
+  MB_PIPE_PREV / MB_ROAD_PREV), दाईं ओर उस बिल का abstract। कागज़ और विकल्प "अंकित drawing" वाले ही।
+- गलत (error) entries किसी बिल में नहीं गिनी जातीं।
 
 ## Files
 - `src/geom.js` — polyline लंबाई, दूरी, chainage, substring (पड़ाव 3 का अंकन इसी पर)

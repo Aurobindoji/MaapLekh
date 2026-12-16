@@ -354,10 +354,63 @@
     return { entries, lines, bills: [...billMap.values()], stats };
   }
 
+  // ---------------- RA bill abstract ----------------
+  const NOBILL = '(बिल नहीं)';
+  // RA-1 < RA-2 < RA-10; anything else after, by text
+  function billOrder(bills) {
+    const key = (b) => { const m = /(\d+)(?!.*\d)/.exec(b); return m ? Number(m[1]) : Infinity; };
+    return bills.slice().sort((a, b) => (a === NOBILL) - (b === NOBILL) || key(a) - key(b) || String(a).localeCompare(String(b)));
+  }
+  /**
+   * Abstract of one RA bill: every item (pipe by dia, road by kind) with quantity up to the previous bill, in this
+   * bill and up to date, plus the design quantity and balance for pipe. Error entries never count.
+   */
+  function billAbstract(res, bill) {
+    const order = billOrder([...new Set(res.entries.map((e) => e.bill || NOBILL))].filter((b) => b !== NOBILL));
+    const pos = order.indexOf(bill);
+    if (pos < 0) return null;
+    const prevBills = new Set(order.slice(0, pos));
+    const items = new Map();
+    const item = (key, o) => { if (!items.has(key)) items.set(key, Object.assign({ key, prev: 0, now: 0, prevLen: 0, nowLen: 0 }, o)); return items.get(key); };
+    const design = {};
+    for (const s of res.lines.values()) { const d = s.dia || '?'; design[d] = (design[d] || 0) + s.len; }
+    const lineDia = new Map([...res.lines.values()].map((s) => [s.no, s.dia]));
+    const entries = [];
+    for (const e of res.entries) {
+      if (e.status === 'error') continue;
+      const b = e.bill || NOBILL;
+      const when = b === bill ? 'now' : prevBills.has(b) ? 'prev' : null;
+      if (!when) continue;
+      if (when === 'now') entries.push(e);
+      if (e.type === 'PIPE') {
+        for (const pc of e.pieces) {
+          const d = e.dia || lineDia.get(pc.line) || '?';
+          const it = item('PIPE|' + d, { type: 'PIPE', dia: d, unit: 'm', title: d === '?' ? 'Pipe बिछाना (Dia नहीं दिया)' : `Pipe बिछाना, Dia ${d} mm`, en: d === '?' ? 'Pipe laying (dia not given)' : `Pipe laying, ${d} mm dia` });
+          it[when] += pc.paid;
+        }
+      } else {
+        const k = roadKind(e.roadType);
+        const it = item('ROAD|' + k.key, { type: 'ROAD', kind: k.key, unit: 'm²', title: `सड़क मरम्मत: ${k.title}`, en: `Road restoration: ${k.en}` });
+        it[when] += e.area || 0;
+        it[when + 'Len'] += e.measured || 0;
+        if (!(e.width > 0)) it.noWidth = (it.noWidth || 0) + 1;
+      }
+    }
+    const rows = [...items.values()].sort((a, b) => (a.type === b.type ? (a.type === 'PIPE' ? (Number(a.dia) || 1e9) - (Number(b.dia) || 1e9) : a.kind.localeCompare(b.kind)) : a.type === 'PIPE' ? -1 : 1));
+    for (const r of rows) {
+      r.upto = r.prev + r.now;
+      if (r.type === 'PIPE') { r.design = design[r.dia] || null; r.balance = r.design !== null ? r.design - r.upto : null; }
+      else r.uptoLen = r.prevLen + r.nowLen;
+    }
+    entries.sort((a, b) => (a.date || '').localeCompare(b.date || '') || String(a.mb).localeCompare(String(b.mb), undefined, { numeric: true }) || String(a.page).localeCompare(String(b.page), undefined, { numeric: true }) || String(a.item).localeCompare(String(b.item), undefined, { numeric: true }));
+    const lines = new Set(entries.flatMap((e) => e.pieces.map((p) => p.line)));
+    return { bill, prevBills: [...prevBills], rows, entries, lines: [...lines], warnings: entries.filter((e) => e.status === 'warn').length };
+  }
+
   // Template rows (header + two examples) for the Excel download
   const TEMPLATE_HEADERS = ['MB No', 'पृष्ठ (Page)', 'मद सं (Item)', 'दिनांक (Date)', 'प्रकार (Type: PIPE / ROAD)', 'Line No',
     'From Jn (से)', 'To Jn (तक)', 'Chainage से (m)', 'Chainage तक (m)', 'लंबाई (Length, m)', 'Dia (mm)',
     'सड़क का प्रकार (Road type)', 'चौड़ाई (Width, m)', 'RA Bill', 'मापा (Measured by)', 'जाँचा (Checked by)', 'टिप्पणी (Remarks)'];
 
-  return { detect, toEntries, readMbFile, evaluate, union, typeOf, dateOf, junctionPath, lineIndex, roadKind, ROAD_KINDS, TEMPLATE_HEADERS };
+  return { detect, toEntries, readMbFile, evaluate, union, typeOf, dateOf, junctionPath, lineIndex, roadKind, ROAD_KINDS, billOrder, billAbstract, NOBILL, TEMPLATE_HEADERS };
 });

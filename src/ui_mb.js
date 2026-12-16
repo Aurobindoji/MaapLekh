@@ -85,7 +85,7 @@
       ls.slice(0, 3000).map((s) => `<tr data-line="${esc(s.no)}"><td>${esc(s.no)}</td><td>${esc(s.from)}</td><td>${esc(s.to)}</td><td class="num">${esc(s.dia ?? '')}</td><td class="num">${f2(s.len)}</td><td class="num">${f2(s.laidLen)}</td><td class="num">${f2(s.balance)}</td>` +
         `<td><div class="bar" title="${s.pct.toFixed(1)} %"><i style="width:${s.pct.toFixed(1)}%"></i></div></td><td class="num" style="${s.over ? 'color:#dc2626;font-weight:600' : ''}">${f2(s.pipePaid)}</td><td class="num">${f2(s.roadLen)}</td><td class="num">${f2(s.roadArea)}</td></tr>`).join('') + `</tbody></table>`;
     $('mbTabBills').innerHTML = `<table><thead><tr><th>RA Bill</th><th>Entries</th><th>Pipe (Dia: m)</th><th>सड़क (प्रकार: m, m²)</th><th>Lock</th></tr></thead><tbody>` +
-      r.bills.map((b) => `<tr><td>${esc(b.bill)}</td><td class="num">${b.entries}</td><td class="note" style="color:inherit">${Object.entries(b.pipeByDia).map(([d, m]) => `${d === '?' ? 'Dia नहीं दिया' : esc(d)}: ${f2(m)}`).join('<br>')}</td>` +
+      ML.MB.billOrder(r.bills.map((b) => b.bill)).map((nm) => r.bills.find((b) => b.bill === nm)).map((b) => `<tr><td>${esc(b.bill)}${b.bill === ML.MB.NOBILL ? '' : `<div class="row wrap" style="margin:4px 0 0"><button class="btn small" data-pack="xlsx" data-bill="${esc(b.bill)}">Abstract</button><button class="btn small" data-pack="pdf" data-bill="${esc(b.bill)}">Drawing</button></div>`}</td><td class="num">${b.entries}</td><td class="note" style="color:inherit">${Object.entries(b.pipeByDia).map(([d, m]) => `${d === '?' ? 'Dia नहीं दिया' : esc(d)}: ${f2(m)}`).join('<br>')}</td>` +
         `<td class="note" style="color:inherit">${Object.entries(b.roadByType).map(([t, v]) => `${esc(t)}: ${f2(v.len)} m, ${f2(v.area)} m²`).join('<br>')}</td>` +
         `<td>${b.bill === '(बिल नहीं)' ? '' : `<input type="checkbox" data-lock="${esc(b.bill)}" ${locked.has(b.bill) ? 'checked' : ''}>`}</td></tr>`).join('') + `</tbody></table>` +
       `<div class="muted" style="padding:6px">Lock किए बिल की entries बदली / हटाई नहीं जा सकतीं।</div>`;
@@ -285,7 +285,7 @@
   }));
 
   // The printed sheet: map on the left, title / legend / summary on the right
-  async function renderSheet(mk, paper) {
+  async function renderSheet(mk, paper, panel) {
     const [pw, ph] = ML.PdfOut.PAPER[paper];
     const dpi = paper === 'A0' ? 110 : paper === 'A1' ? 130 : 150;
     const W = Math.round(pw / 72 * dpi), H = Math.round(ph / 72 * dpi);
@@ -304,8 +304,8 @@
     const stroke = (pts, col, wmm) => { c.strokeStyle = col; c.lineWidth = Math.max(1, wmm * mm); c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(X(p.x), Y(p.y)) : c.moveTo(X(p.x), Y(p.y)))); c.stroke(); };
     c.lineCap = 'round'; c.lineJoin = 'round';
     c.save(); c.beginPath(); c.rect(mapX, mapY, mapW, mapH); c.clip();
-    const order = ['BG', 'DESIGN', 'MB_ROAD', 'MB_PIPE_LAID', 'MB_WARNING'];
-    const widths = { BG: 0.12, DESIGN: 0.3, MB_ROAD: 0.18, MB_PIPE_LAID: 0.9, MB_WARNING: 0.6 };
+    const order = ['BG', 'DESIGN', 'MB_PIPE_PREV', 'MB_ROAD', 'MB_PIPE_LAID', 'MB_WARNING'];
+    const widths = { BG: 0.12, DESIGN: 0.3, MB_PIPE_PREV: 0.8, MB_ROAD: 0.18, MB_PIPE_LAID: 0.9, MB_WARNING: 0.6 };
     const minTextPx = 1.3 * mm;
     const fillPoly = (pts, col) => { c.fillStyle = col; c.globalAlpha = 0.3; c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(X(p.x), Y(p.y)) : c.moveTo(X(p.x), Y(p.y)))); c.closePath(); c.fill(); c.globalAlpha = 1; };
     for (const base of order) {
@@ -333,7 +333,7 @@
     let y = mapY + 9 * mm;
     const tx = px0 + 5 * mm, fs = 3.4 * mm;
     c.fillStyle = '#0f172a'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-    c.font = font(fs * 1.6, true); c.fillText('माप पुस्तिका अंकन', tx, y); y += fs * 1.9;
+    c.font = font(fs * 1.6, true); c.fillText(panel && panel.title ? panel.title : 'माप पुस्तिका अंकन', tx, y); y += fs * 1.9;
     c.font = font(fs); c.fillStyle = '#334155';
     const wrap = (txt, maxW) => { const words = String(txt).split(' '); const out = []; let cur = ''; for (const w of words) { const t2 = cur ? cur + ' ' + w : w; if (c.measureText(t2).width > maxW && cur) { out.push(cur); cur = w; } else cur = t2; } if (cur) out.push(cur); return out; };
     for (const ln of wrap(S.fileName, panelW - 10 * mm)) { c.fillText(ln, tx, y); y += fs * 1.35; }
@@ -343,6 +343,8 @@
     const items = [ML.Marks.LAYERS.MB_PIPE_LAID];
     if (mk.roadKinds && mk.roadKinds.size) items.push(...mk.roadKinds.values());
     else if (mk.layers.has('MB_ROAD_REST')) items.push(Object.assign({ pattern: 'none' }, ML.Marks.LAYERS.MB_ROAD_REST));
+    if (mk.layers.has('MB_PIPE_PREV')) items.push(ML.Marks.LAYERS.MB_PIPE_PREV);
+    if (mk.layers.has('MB_ROAD_PREV')) items.push(ML.Marks.LAYERS.MB_ROAD_PREV);
     items.push(ML.Marks.LAYERS.MB_WARNING, ML.Marks.LAYERS.DESIGN);
     if (mk.layers.has('BG')) items.push(ML.Marks.LAYERS.BG);
     for (const d of items) {
@@ -354,7 +356,7 @@
         c.strokeStyle = d.hex; c.lineWidth = 0.25 * mm;
         for (const pl of [band.outline].concat(band.hatch)) { c.beginPath(); pl.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.stroke(); }
       } else {
-        const wk = d === ML.Marks.LAYERS.MB_PIPE_LAID ? 0.9 : d === ML.Marks.LAYERS.MB_WARNING ? 0.6 : d === ML.Marks.LAYERS.DESIGN ? 0.3 : 0.15;
+        const wk = d === ML.Marks.LAYERS.MB_PIPE_LAID || d === ML.Marks.LAYERS.MB_PIPE_PREV ? 0.9 : d === ML.Marks.LAYERS.MB_WARNING ? 0.6 : d === ML.Marks.LAYERS.DESIGN ? 0.3 : 0.15;
         c.strokeStyle = d.hex; c.lineWidth = wk * mm * 2; c.beginPath(); c.moveTo(tx, y - fs * 0.35); c.lineTo(tx + 14 * mm, y - fs * 0.35); c.stroke();
       }
       c.fillStyle = '#0f172a';
@@ -363,9 +365,9 @@
       y += fs * (1.25 * lines.length + 0.6);
     }
     y += fs;
-    c.font = font(fs * 1.15, true); c.fillText('सारांश', tx, y); y += fs * 1.6;
+    c.font = font(fs * 1.15, true); c.fillText(panel && panel.heading ? panel.heading : 'सारांश', tx, y); y += fs * 1.6;
     c.font = font(fs);
-    for (const ln of summaryLines(mk, false)) for (const w of wrap(ln, panelW - 10 * mm)) { c.fillText(w, tx, y); y += fs * 1.35; }
+    for (const ln of (panel && panel.lines ? panel.lines : summaryLines(mk, false))) for (const w of wrap(ln, panelW - 10 * mm)) { c.font = font(fs, /^#/.test(ln)); c.fillText(w.replace(/^#\s*/, ''), tx, y); y += fs * 1.35; }
     const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.9));
     return { jpeg: new Uint8Array(await blob.arrayBuffer()), W, H, pw, ph };
   }
@@ -379,6 +381,59 @@
     UI.download(`${UI.stem()}-MB-marked-${paper}.pdf`, pdf, 'application/pdf');
     UI.toast(`PDF बनी (${paper}, ${(pdf.length / 1048576).toFixed(1)} MB)`);
   }));
+  // ---------------- पड़ाव 5: RA bill package ----------------
+  const r2 = (v) => (v === null || v === undefined ? '' : Math.round(v * 100) / 100);
+  function billXlsx(ab) {
+    const safe = (v) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v ?? '');
+    const head = [{ cells: [`RA Bill ${ab.bill} — Abstract (MaapLekh)`], style: 1 }, [`Drawing: ${S.fileName}`], [`पिछले बिल: ${ab.prevBills.join(', ') || 'कोई नहीं'}`], [`बना: ${new Date().toISOString().slice(0, 10)}`], []];
+    const H = { cells: ['क्र', 'मद (Item)', 'इकाई', 'Design मात्रा', 'पिछले बिल तक', 'इस बिल में', 'अब तक', 'शेष', 'सड़क लंबाई इस बिल (m)'], style: 1 };
+    const rows = head.concat([H]);
+    ab.rows.forEach((r, i) => {
+      const n = rows.length + 1; // excel row number of this row
+      rows.push([i + 1, r.title, r.unit, r.type === 'PIPE' && r.design !== null ? r2(r.design) : '', r2(r.prev), r2(r.now), { f: `E${n}+F${n}`, v: r2(r.upto) }, r.type === 'PIPE' && r.design !== null ? { f: `D${n}-G${n}`, v: r2(r.balance) } : '', r.type === 'ROAD' ? r2(r.nowLen) : '']);
+    });
+    if (ab.rows.some((r) => r.noWidth)) rows.push([], ['ध्यान दें: कुछ सड़क entries में चौड़ाई नहीं — उनका क्षेत्रफल शून्य गिना गया।']);
+    const meas = [{ cells: ['क्र', 'MB No', 'पृष्ठ', 'मद', 'दिनांक', 'प्रकार', 'Line / Jn', 'Ch से', 'Ch तक', 'लंबाई (m)', 'Dia', 'सड़क प्रकार', 'चौड़ाई (m)', 'क्षेत्रफल (m²)', 'Lines (chainage)', 'जाँच'], style: 1 }];
+    ab.entries.forEach((e, i) => meas.push([i + 1, e.mb, e.page, e.item, e.date, e.type === 'PIPE' ? 'Pipe' : 'सड़क', e.line ? e.line : `${e.fromJn} → ${e.toJn}`, e.chFrom ?? '', e.chTo ?? '', r2(e.measured), e.dia ?? '', e.type === 'ROAD' ? ML.MB.roadKind(e.roadType).title : '', e.width ?? '', r2(e.area), e.pieces.map((p) => `${p.line} ${p.a.toFixed(2)}-${p.b.toFixed(2)}`).join('; '), e.msgs.map((x) => x.msg).join(' | ')].map(safe)));
+    const lrows = [{ cells: ['Line', 'From', 'To', 'Dia', 'Design (m)', 'अब तक बिछी (m)', 'शेष (m)', '%'], style: 1 }];
+    for (const no of ab.lines) { const s2 = M.res.lines.get(no); if (s2) lrows.push([s2.no, s2.from, s2.to, s2.dia ?? '', r2(s2.len), r2(s2.laidLen), r2(s2.balance), r2(s2.pct)].map(safe)); }
+    return WL.Xlsx.buildWorkbook([
+      { name: 'Abstract', colWidths: [5, 34, 7, 13, 14, 12, 12, 12, 14], rows },
+      { name: 'माप विवरण', colWidths: [5, 8, 7, 6, 11, 7, 16, 8, 8, 10, 7, 14, 10, 12, 28, 40], rows: meas },
+      { name: 'Lines', colWidths: [10, 10, 10, 7, 11, 13, 10, 7], rows: lrows }
+    ]);
+  }
+  function billPanel(ab) {
+    const L = [`# पिछले बिल: ${ab.prevBills.join(', ') || 'कोई नहीं'}`, `इस बिल की entries: ${ab.entries.length}${ab.warnings ? ` (चेतावनी ${ab.warnings})` : ''}`, ''];
+    L.push('# मद — पिछला / इस बिल / अब तक');
+    for (const r of ab.rows) L.push(`${r.title}: ${r.prev.toFixed(2)} / ${r.now.toFixed(2)} / ${r.upto.toFixed(2)} ${r.unit}`);
+    return { title: `RA Bill ${ab.bill}`, heading: 'Abstract', lines: L };
+  }
+  async function billPdf(bill) {
+    const ab = ML.MB.billAbstract(M.res, bill);
+    const mk = ML.Marks.build(S.base, M.res, {
+      bills: ab.prevBills.concat([bill]), current: bill, labels: $('outLabels').checked, jnLabels: $('outJn').checked,
+      textH: Number($('outTextH').value) || 1.5, roadOffset: Number($('outOffset').value) || 2,
+      minBand: Number($('outBand').value) || 1.5, roadByType: $('outByType').checked,
+      background: $('outBg').checked ? background() : null
+    });
+    const paper = $('outPaper').value;
+    const sh = await renderSheet(mk, paper, billPanel(ab));
+    return ML.PdfOut.jpegPdf(sh.jpeg, sh.W, sh.H, sh.pw, sh.ph, `RA Bill ${bill}`);
+  }
+  const fileBill = (b) => String(b).replace(/[^A-Za-z0-9_-]+/g, '_');
+  $('mbTabBills').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-pack]'); if (!btn) return;
+    const bill = btn.dataset.bill, kind = btn.dataset.pack;
+    UI.busy(async () => {
+      const ab = ML.MB.billAbstract(M.res, bill);
+      if (!ab) { UI.toast('यह बिल नहीं मिला', true); return; }
+      if (kind === 'xlsx') UI.download(`${UI.stem()}-RA-${fileBill(bill)}-abstract.xlsx`, billXlsx(ab), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      else UI.download(`${UI.stem()}-RA-${fileBill(bill)}-drawing-${$('outPaper').value}.pdf`, await billPdf(bill), 'application/pdf');
+    });
+  });
+  M.billXlsx = billXlsx; M.billPdf = billPdf;
+
   M.renderSheet = renderSheet; M.buildMarks = buildMarks;
   window.MLMB = M;
 

@@ -20,6 +20,8 @@
     DESIGN_LABELS: { aci: 8, hex: '#64748b', title: 'Line / Junction No', en: 'Line / Junction No' },
     MB_PIPE_LAID: { aci: 3, hex: '#16a34a', title: 'बिछी pipe (MB)', en: 'Pipe laid (MB)' },
     MB_ROAD_REST: { aci: 30, hex: '#f97316', title: 'सड़क मरम्मत (MB)', en: 'Road restoration (MB)' },
+    MB_PIPE_PREV: { aci: 82, hex: '#86efac', title: 'पिछले बिलों में बिछी pipe', en: 'Pipe laid, earlier bills' },
+    MB_ROAD_PREV: { aci: 41, hex: '#fcd9b6', title: 'पिछले बिलों की सड़क मरम्मत', en: 'Road restoration, earlier bills', pattern: 'none' },
     MB_WARNING: { aci: 6, hex: '#d946ef', title: 'जाँच: अधिक / दोहरा माप, बिना pipe सड़क', en: 'Check: over / double measure, road without pipe' },
     MB_LABELS: { aci: 7, hex: '#0f172a', title: 'MB संदर्भ', en: 'MB reference' }
   };
@@ -133,7 +135,7 @@
    * @param opts     { bills: array|null (null = all), textH (m), roadOffset (m), labels, jnLabels, byBill, background: [{layer, pts}] }
    */
   function build(base, res, opts = {}) {
-    const o = Object.assign({ bills: null, textH: 1.5, roadOffset: 2, minBand: 1.5, roadByType: true, labels: true, jnLabels: true, byBill: false, background: null }, opts);
+    const o = Object.assign({ bills: null, textH: 1.5, roadOffset: 2, minBand: 1.5, roadByType: true, labels: true, jnLabels: true, byBill: false, background: null, current: null }, opts);
     const want = o.bills ? new Set(o.bills) : null;
     const layers = new Map();
     const layer = (name, def) => {
@@ -166,14 +168,16 @@
     for (const e of used) {
       const isPipe = e.type === 'PIPE';
       const kind = isPipe ? null : MB.roadKind(e.roadType);
+      const prev = o.current !== null && (e.bill || MB.NOBILL) !== o.current;
       let base, def;
-      if (isPipe) { base = 'MB_PIPE_LAID'; def = LAYERS.MB_PIPE_LAID; }
+      if (prev) { base = isPipe ? 'MB_PIPE_PREV' : 'MB_ROAD_PREV'; def = LAYERS[base]; }
+      else if (isPipe) { base = 'MB_PIPE_LAID'; def = LAYERS.MB_PIPE_LAID; }
       else if (o.roadByType) {
         base = `MB_ROAD_${kind.key}`;
         def = Object.assign({}, ROAD_STYLE[kind.key], { title: `सड़क मरम्मत: ${kind.title}`, en: `Road restoration: ${kind.en}`, kind: kind.key });
         roadKinds.set(kind.key, def);
       } else { base = 'MB_ROAD_REST'; def = Object.assign({}, LAYERS.MB_ROAD_REST, { pattern: 'none' }); }
-      const lname = o.byBill && e.bill ? `${base}_${e.bill.replace(/[^A-Za-z0-9_-]+/g, '_')}` : base;
+      const lname = o.byBill && e.bill && !prev ? `${base}_${e.bill.replace(/[^A-Za-z0-9_-]+/g, '_')}` : base;
       const L = layer(lname, def);
       e.pieces.forEach((pc, k) => {
         const g = geomPiece(pc.line, pc.a, pc.b);
@@ -188,7 +192,7 @@
           labelPts = band.outer;
         }
         push(isPipe ? pipeIv : roadIv, pc.line, [pc.a, pc.b]);
-        if (o.labels && k === 0) {
+        if (o.labels && k === 0 && !prev) {
           const t = isPipe
             ? `${refOf(e)} ${(e.measured ?? 0).toFixed(1)}m ${shortDate(e.date)}`.trim()
             : `${refOf(e)} ${e.roadType || 'ROAD'} ${(e.measured ?? 0).toFixed(1)}m${e.width ? ' x ' + e.width + 'm' : ''}`;

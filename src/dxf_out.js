@@ -46,6 +46,7 @@
     const items = [['MB_PIPE_LAID', Marks.LAYERS.MB_PIPE_LAID]];
     if (marks.roadKinds && marks.roadKinds.size) for (const [k, def] of marks.roadKinds) items.push([`MB_ROAD_${k}`, def]);
     else if (marks.layers.has('MB_ROAD_REST')) items.push(['MB_ROAD_REST', Marks.LAYERS.MB_ROAD_REST]);
+    for (const pv of ['MB_PIPE_PREV', 'MB_ROAD_PREV']) if (marks.layers.has(pv)) items.push([pv, Marks.LAYERS[pv]]);
     items.push(['MB_WARNING', Marks.LAYERS.MB_WARNING], ['DESIGN', Marks.LAYERS.DESIGN]);
     for (const [name, def] of items) {
       if (/^MB_ROAD_/.test(name) && def.pattern) {

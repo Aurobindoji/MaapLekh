@@ -93,6 +93,51 @@ module.exports = function (test, near, ctx) {
     assert.deepStrictEqual([aci('MB_ROAD_CC'), aci('MB_ROAD_BT'), aci('MB_ROAD_IL')], [30, 32, 1]);
   });
 
+  test('RA bill abstract: previous / this bill / up to date per item, natural bill order, design balance', async () => {
+    const base = await ctx.base();
+    const res = MB.evaluate(base, [
+      E({ page: '1', type: 'PIPE', line: 'P-1', length: 40, bill: 'RA-2' }),
+      E({ page: '2', type: 'PIPE', line: 'P-1', length: 30, bill: 'RA-10' }),
+      E({ page: '3', type: 'PIPE', line: 'P-1', length: 30, bill: 'RA-1' }),
+      E({ page: '4', type: 'PIPE', line: 'P-5', length: 60, bill: 'RA-2' }),
+      E({ page: '5', type: 'ROAD', line: 'P-1', chFrom: 0, chTo: 20, length: 20, roadType: 'CC', width: 1.5, bill: 'RA-1' }),
+      E({ page: '6', type: 'ROAD', line: 'P-1', chFrom: 20, chTo: 50, length: 30, roadType: 'C.C.', width: 2, bill: 'RA-2' }),
+      E({ page: '7', type: 'PIPE', line: 'P-99', length: 5, bill: 'RA-2' }) // error: never counted
+    ]);
+    assert.deepStrictEqual(MB.billOrder(['RA-10', 'RA-2', 'RA-1', MB.NOBILL]), ['RA-1', 'RA-2', 'RA-10', MB.NOBILL]);
+    const ab = MB.billAbstract(res, 'RA-2');
+    assert.deepStrictEqual(ab.prevBills, ['RA-1']);
+    const row = (k) => ab.rows.find((r) => r.key === k);
+    const p150 = row('PIPE|150'), p110 = row('PIPE|110'), cc = row('ROAD|CC');
+    assert.deepStrictEqual([p150.prev, p150.now, p150.upto], [30, 40, 70]);
+    assert.strictEqual(p150.design, 200); // 150 mm lines: P-1 100 + P-3 50 + P-6 50
+    near(p150.balance, 130);
+    assert.deepStrictEqual([p110.prev, p110.now], [0, 60]);
+    assert.deepStrictEqual([cc.prev, cc.now, cc.upto, cc.prevLen, cc.nowLen], [30, 60, 90, 20, 30]);
+    assert.strictEqual(ab.entries.length, 3);
+    assert.ok(!ab.entries.some((e) => e.line === 'P-99'));
+    assert.strictEqual(MB.billAbstract(res, 'RA-1').prevBills.length, 0);
+    assert.strictEqual(MB.billAbstract(res, 'RA-7'), null);
+  });
+
+  test('bill drawing: this bill bright with labels, earlier bills on their own light layers', async () => {
+    const base = await ctx.base();
+    const res = MB.evaluate(base, [
+      E({ page: '1', type: 'PIPE', line: 'P-1', length: 40, bill: 'RA-1' }),
+      E({ page: '2', type: 'PIPE', line: 'P-1', length: 60, bill: 'RA-2' }),
+      E({ page: '3', type: 'ROAD', line: 'P-1', chFrom: 0, chTo: 40, length: 40, roadType: 'BT', width: 2, bill: 'RA-1' }),
+      E({ page: '4', type: 'PIPE', line: 'P-2', length: 20, bill: 'RA-3' })
+    ]);
+    const m = Marks.build(base, res, { bills: ['RA-1', 'RA-2'], current: 'RA-2' });
+    assert.deepStrictEqual(m.layers.get('MB_PIPE_LAID').polys.map((p) => [p[0].x, p[p.length - 1].x]), [[40, 100]]);
+    assert.deepStrictEqual(m.layers.get('MB_PIPE_PREV').polys.map((p) => [p[0].x, p[p.length - 1].x]), [[0, 40]]);
+    assert.ok(m.layers.has('MB_ROAD_PREV') && !m.layers.has('MB_ROAD_BT'));
+    assert.deepStrictEqual(m.layers.get('MB_LABELS').texts.map((t) => t.text), ['MB 1/2 60.0m']);
+    const txt = DxfOut.write(m, {});
+    const names = Dxf.parseDXF(txt).layers.map((l) => l.name);
+    assert.ok(names.includes('MB_PIPE_PREV') && names.includes('MB_ROAD_PREV'));
+  });
+
   test('pdf: one-page JPEG PDF is well formed', () => {
     const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
     const pdf = PdfOut.jpegPdf(jpeg, 10, 5, 1190.55, 841.89, 'Test');
