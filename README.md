@@ -1,0 +1,55 @@
+# MaapLekh — माप लेख
+
+माप पुस्तिका (MB) की entries को water network की design drawing पर अपने-आप अंकित करने का offline app।
+बिछी pipe एक रंग में और सड़क मरम्मत दूसरे रंग में; साथ में line-wise प्रगति और RA Bill का सार।
+
+**अभी: पड़ाव 1 (Base) + पड़ाव 2 (MB entries) + पड़ाव 3 (अंकित DXF / PDF)**।
+
+## चलाना
+`index.html` को Chrome / Edge में खोलें (internet नहीं चाहिए)। Tests: `node tests/run.js`।
+
+## पड़ाव 1 में क्या है
+1. **Drawing**: DXF या vector PDF (WaterLite का parser, `vendor/waterlite`)। Pipe layers अपने-आप चुनी जाती हैं; scale बदला जा सकता है।
+2. **Tables (वैकल्पिक)**: Excel (.xlsx), CSV, या Excel से paste। शीर्षक पहचान: Label / Start Node / Stop Node / Length /
+   Diameter / Material; junction: Label / X / Y / Elevation (हिंदी शीर्षक भी: लाइन सं, से, तक, लंबाई, व्यास)।
+3. **जोड़ना**, इस क्रम में:
+   - drawing का pipe label + उसके सिरों के junction labels table के From / To से मिलें → "label";
+   - From / To junctions drawing में मिलें (label से या table के X,Y से) → network पर रास्ता → "junctions";
+   - केवल label → उसकी line, दिशा जो सिरा पता हो उससे;
+   - बाकी → नक्शे पर click करके "हाथ से"।
+   केवल drawing हो तो Line No drawing के labels से; बिना label वाली lines को अस्थायी X-नंबर।
+4. **जाँच**: table बनाम drawing लंबाई (सहनशीलता %), न जुड़ी lines, दोहरे नंबर, दो lines एक ही हिस्से पर,
+   table के X,Y और drawing के label में टकराव, drawing की बची lines। PDF के लिए: table की लंबाइयों से scale का सुझाव।
+5. **सहेजें**: Base (.json, network सहित), जाँच रिपोर्ट (CSV), Base lock।
+
+## पड़ाव 2 (माप पुस्तिका) में क्या है
+- ऊपर "2 · माप पुस्तिका (MB)"। Excel template डाउनलोड करें, भरकर डालें, या "+ नई entry" form।
+- हर entry: MB No / पृष्ठ / मद, दिनांक, प्रकार (PIPE / ROAD), Line No **या** From Jn + To Jn (कई lines पार),
+  chainage से–तक या केवल लंबाई (तब उसी line पर पिछली entry के बाद से), Dia, सड़क का प्रकार + चौड़ाई, RA Bill।
+  Line No के साथ From Jn में line का दूसरा सिरा लिखें तो chainage उसी सिरे से।
+- जाँच: Line / Jn base में नहीं, रास्ता नहीं, अधिक माप (line लंबाई + सहनशीलता %), दोहरा माप (chainage overlap),
+  pipe से पहले / बिना pipe सड़क मरम्मत, Dia अंतर, chainage और लंबाई का मेल, line से बाहर chainage, दोहरा MB संदर्भ।
+- सार: Line प्रगति (design / बिछी / शेष / %, सड़क m और m²), RA Bill (Dia-वार m, सड़क प्रकार-वार m और m²), बिल lock।
+- नक्शे पर झलक: बिछी pipe हरी, सड़क मरम्मत नारंगी (बगल में), चुनी entry गुलाबी।
+- सहेजें: Project (.json: base + entries + बिल lock), Entries + प्रगति + RA Bill (Excel)।
+
+## पड़ाव 3 (अंकित drawing) में क्या है
+- "माप पुस्तिका" भाग में "अंकित drawing": किन बिलों की entries, MB संदर्भ / Line-Junction No लिखें या नहीं,
+  हर बिल की अलग layer, अक्षर की ऊँचाई, सड़क मरम्मत की pipe से दूरी, PDF कागज़ (A3–A0)।
+- **DXF** (R12): layers DESIGN, DESIGN_LABELS, MB_PIPE_LAID (हरा), MB_ROAD_REST (नारंगी, pipe के बगल में),
+  MB_WARNING (गुलाबी: दोहरा माप, बिना pipe सड़क, अधिक माप वाली line), MB_LABELS, MB_LEGEND। Coordinates मूल
+  drawing के — AutoCAD में designer की drawing पर 0,0 पर Insert / Xref करें।
+- **PDF**: एक पन्ना, बाईं ओर नक्शा (drawing की बाकी रेखाएँ हल्की), दाईं ओर शीर्षक, संकेत और सारांश (हिंदी में)।
+  यह image वाली PDF है (छपाई के लिए); नापने / बदलने के लिए DXF लें।
+
+## Files
+- `src/geom.js` — polyline लंबाई, दूरी, chainage, substring (पड़ाव 3 का अंकन इसी पर)
+- `src/tables.js` — CSV / TSV / xlsx पढ़ना, शीर्षक पहचान, Label को एक रूप में लाना (P 023 → P-23)
+- `src/linker.js` — Base बनाना, हाथ से जोड़ना
+- `src/mb.js` — MB entries: पढ़ना, chainage पर रखना, जाँच, प्रगति, RA Bill
+- `src/ui_mb.js` — MB और अंकित drawing वाला page भाग
+- `src/marks.js` — अंकन: layers, labels, चेतावनी वाले हिस्से, सारांश
+- `src/dxf_out.js`, `src/pdf_out.js` — DXF (R12) और एक पन्ने की PDF
+- `src/ui.js`, `index.html`, `styles/app.css` — page
+- `vendor/waterlite/` — WaterLite (MIT) के DXF / PDF parser, एक fix के साथ (VENDORED.md)
+- `samples/` — छोटी नमूना drawing (DXF, PDF) और tables (xlsx)

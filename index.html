@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>MaapLekh — माप लेख</title>
+<link rel="stylesheet" href="styles/app.css?v=0.3.0">
+</head>
+<body>
+<header>
+  <div class="brand">MaapLekh <span>माप लेख</span></div>
+  <nav class="modes">
+    <button id="modeBase" class="on">1 · Base</button>
+    <button id="modeMb">2 · माप पुस्तिका (MB)</button>
+  </nav>
+  <div class="spacer"></div>
+  <label class="btn ghost">Base खोलें<input id="openBase" type="file" accept=".json" hidden></label>
+</header>
+<main>
+  <aside id="panel">
+   <div id="stageBase">
+    <section>
+      <h2><b>1</b> Drawing</h2>
+      <label class="btn">DXF / PDF चुनें<input id="drawingFile" type="file" accept=".dxf,.pdf" hidden></label>
+      <div id="drawingInfo" class="muted">Designer की network drawing (DXF या vector PDF)।</div>
+      <div id="pdfPageRow" class="row" hidden>
+        <span>PDF पन्ना</span><select id="pdfPage"></select>
+      </div>
+      <div id="layerBox" hidden>
+        <div class="sub">Pipe layers <span class="muted">(अपने-आप चुनी गई; बदल सकते हैं)</span></div>
+        <div id="layerList" class="layers"></div>
+        <div class="row"><span>Scale (drawing unit → m)</span><input id="unitScale" type="number" step="any" min="0"></div>
+        <button id="buildNet" class="btn">Network बनाएं</button>
+        <div id="netInfo" class="muted"></div>
+      </div>
+    </section>
+
+    <section>
+      <h2><b>2</b> Pipe table / Junction table <span class="muted">(वैकल्पिक)</span></h2>
+      <label class="btn">Excel / CSV चुनें<input id="tableFile" type="file" accept=".xlsx,.csv,.txt,.tsv" multiple hidden></label>
+      <details>
+        <summary>या Excel से copy करके यहाँ paste करें</summary>
+        <textarea id="pasteBox" rows="5" placeholder="Label  Start Node  Stop Node  Length  Diameter …"></textarea>
+        <button id="pasteRead" class="btn small">पढ़ें</button>
+      </details>
+      <div id="tableInfo" class="muted">Table न दें तो Line No / Junction No drawing के texts से लिए जाएँगे।</div>
+    </section>
+
+    <section>
+      <h2><b>3</b> जोड़ना (Linking)</h2>
+      <details>
+        <summary>सेटिंग</summary>
+        <div class="row"><span>Label खोजने की दूरी (m)</span><input id="optText" type="number" step="any" placeholder="अपने-आप"></div>
+        <div class="row"><span>Junction X,Y सहनशीलता (m)</span><input id="optJn" type="number" step="any" value="1"></div>
+        <div class="row"><span>लंबाई अंतर चेतावनी (%)</span><input id="optLen" type="number" step="any" value="2"></div>
+      </details>
+      <button id="runLink" class="btn primary" disabled>जोड़ें</button>
+      <div id="stats" class="stats"></div>
+    </section>
+
+    <section id="resultBox" hidden>
+      <div class="tabs">
+        <button data-tab="lines" class="on">Lines</button>
+        <button data-tab="issues">समस्याएँ <span id="issueCount"></span></button>
+        <button data-tab="jns">Junctions</button>
+      </div>
+      <div class="row filter">
+        <input id="search" placeholder="खोजें: P-23, J-14 …">
+        <select id="statusFilter">
+          <option value="">सभी</option><option value="error">नहीं जुड़ी</option><option value="warn">चेतावनी</option><option value="ok">ठीक</option>
+        </select>
+      </div>
+      <div id="tabLines" class="tablewrap"></div>
+      <div id="tabIssues" class="tablewrap" hidden></div>
+      <div id="tabJns" class="tablewrap" hidden></div>
+      <div id="manualBox" class="manual" hidden>
+        <div id="manualText"></div>
+        <button id="pickStart" class="btn small">Drawing पर हिस्से चुनें</button>
+        <button id="pickApply" class="btn small primary" hidden>यह जोड़ें</button>
+        <button id="pickCancel" class="btn small ghost" hidden>रद्द</button>
+      </div>
+    </section>
+
+    <section id="saveBox" hidden>
+      <h2><b>4</b> सहेजें</h2>
+      <div class="row wrap">
+        <button id="saveBase" class="btn">Base सहेजें (.json)</button>
+        <button id="saveReport" class="btn ghost">जाँच रिपोर्ट (CSV)</button>
+      </div>
+      <label class="check"><input id="lockBase" type="checkbox"> Base lock करें (इसके बाद जोड़ना बदला नहीं जा सकता; पड़ाव 2 की MB entries इसी पर)</label>
+    </section>
+   </div>
+
+   <div id="stageMb" hidden>
+    <section>
+      <h2><b>1</b> Base</h2>
+      <div id="mbBaseInfo" class="muted"></div>
+    </section>
+    <section>
+      <h2><b>2</b> MB entries</h2>
+      <div class="row wrap">
+        <button id="mbTemplate" class="btn ghost">Excel template</button>
+        <label class="btn">MB Excel / CSV डालें<input id="mbFile" type="file" accept=".xlsx,.csv,.txt,.tsv" hidden></label>
+        <button id="mbNew" class="btn">+ नई entry</button>
+      </div>
+      <details>
+        <summary>सेटिंग</summary>
+        <div class="row"><span>अधिक माप की सहनशीलता (%)</span><input id="mbTol" type="number" step="any" value="3"></div>
+      </details>
+      <div id="mbStats" class="stats"></div>
+    </section>
+
+    <section id="mbForm" class="form" hidden>
+      <h2 id="mbFormTitle">नई entry</h2>
+      <div class="grid">
+        <label>MB No<input data-f="mb"></label>
+        <label>पृष्ठ<input data-f="page"></label>
+        <label>मद सं<input data-f="item"></label>
+        <label>दिनांक<input data-f="date" type="date"></label>
+        <label>प्रकार<select data-f="type"><option value="PIPE">PIPE — pipe बिछाना</option><option value="ROAD">ROAD — सड़क मरम्मत</option></select></label>
+        <label>RA Bill<input data-f="bill" list="mbBills"></label>
+        <label>Line No<input data-f="line" list="mbLines" placeholder="P-23"></label>
+        <label>या From Jn<input data-f="fromJn" list="mbJns"></label>
+        <label>To Jn<input data-f="toJn" list="mbJns"></label>
+        <label>Chainage से (m)<input data-f="chFrom" type="number" step="any"></label>
+        <label>Chainage तक (m)<input data-f="chTo" type="number" step="any"></label>
+        <label>लंबाई (m)<input data-f="length" type="number" step="any"></label>
+        <label>Dia (mm)<input data-f="dia" type="number" step="any"></label>
+        <label class="road">सड़क का प्रकार<input data-f="roadType" list="mbRoadTypes"></label>
+        <label class="road">चौड़ाई (m)<input data-f="width" type="number" step="any"></label>
+        <label>मापा<input data-f="measuredBy"></label>
+        <label>जाँचा<input data-f="checkedBy"></label>
+        <label class="wide">टिप्पणी<input data-f="remarks"></label>
+      </div>
+      <datalist id="mbLines"></datalist><datalist id="mbJns"></datalist><datalist id="mbBills"></datalist>
+      <datalist id="mbRoadTypes"><option value="CC"><option value="Bitumen (BT)"><option value="Interlocking"><option value="WBM"><option value="Kharanja"></datalist>
+      <div class="muted">Line No दें, या From Jn + To Jn (कई lines पार कर सकती है)। Chainage न दें तो उस line पर पिछली entry के बाद से।</div>
+      <div class="row wrap">
+        <button id="mbSave" class="btn primary">सहेजें</button>
+        <button id="mbCancel" class="btn ghost">रद्द</button>
+        <button id="mbDelete" class="btn ghost danger" hidden>हटाएँ</button>
+      </div>
+    </section>
+
+    <section id="mbResult" hidden>
+      <div class="tabs">
+        <button data-mtab="entries" class="on">Entries <span id="mbCount"></span></button>
+        <button data-mtab="lines">Line प्रगति</button>
+        <button data-mtab="bills">RA Bill</button>
+      </div>
+      <div class="row filter">
+        <input id="mbSearch" placeholder="खोजें: P-23, MB 12, RA-3 …">
+        <select id="mbFilter"><option value="">सभी</option><option value="error">गलत</option><option value="warn">चेतावनी</option><option value="ok">ठीक</option></select>
+      </div>
+      <div id="mbTabEntries" class="tablewrap"></div>
+      <div id="mbTabLines" class="tablewrap" hidden></div>
+      <div id="mbTabBills" class="tablewrap" hidden></div>
+    </section>
+
+    <section id="outBox" hidden>
+      <h2><b>3</b> अंकित drawing (DXF / PDF)</h2>
+      <div class="sub">किन बिलों की entries</div>
+      <div id="outBills" class="layers"></div>
+      <div class="row wrap">
+        <label class="check small"><input id="outLabels" type="checkbox" checked> MB संदर्भ लिखें</label>
+        <label class="check small"><input id="outJn" type="checkbox" checked> Line / Junction No</label>
+        <label class="check small"><input id="outByBill" type="checkbox"> हर बिल की अलग layer (DXF)</label>
+        <label class="check small"><input id="outBg" type="checkbox" checked> Drawing की बाकी रेखाएँ (PDF)</label>
+      </div>
+      <div class="row"><span>अक्षर की ऊँचाई (m, drawing पर)</span><input id="outTextH" type="number" step="any" value="1.5"></div>
+      <div class="row"><span>सड़क मरम्मत की दूरी pipe से (m)</span><input id="outOffset" type="number" step="any" value="2"></div>
+      <div class="row"><span>PDF कागज़</span><select id="outPaper"><option>A3</option><option>A2</option><option selected>A1</option><option>A0</option></select></div>
+      <div class="row wrap">
+        <button id="outDxf" class="btn primary">DXF बनाएं</button>
+        <button id="outPdf" class="btn primary">PDF बनाएं</button>
+      </div>
+      <div class="muted">DXF में coordinates मूल drawing के हैं: AutoCAD में designer की drawing पर 0,0 पर Insert / Xref करें, अंकन उसी जगह बैठेगा।</div>
+    </section>
+
+    <section id="mbSaveBox" hidden>
+      <h2><b>4</b> सहेजें</h2>
+      <div class="row wrap">
+        <button id="mbSaveProject" class="btn">Project सहेजें (.json)</button>
+        <button id="mbExport" class="btn ghost">Entries + प्रगति (Excel)</button>
+      </div>
+      <div class="muted">Project file में base और सारी MB entries रहती हैं; "Base खोलें" से फिर खुलती है।</div>
+    </section>
+   </div>
+  </aside>
+
+  <div id="mapWrap">
+    <canvas id="map"></canvas>
+    <div class="maptools">
+      <button id="fit" title="पूरा नक्शा">⤢</button>
+      <label class="check small"><input id="showLabels" type="checkbox" checked> नंबर</label>
+    </div>
+    <div class="legend" id="legendBase">
+      <span><i style="background:#2563eb"></i>जुड़ी, ठीक</span>
+      <span><i style="background:#f59e0b"></i>जुड़ी, चेतावनी</span>
+      <span><i style="background:#cbd5e1"></i>किसी Line में नहीं</span>
+      <span><i style="background:#d946ef"></i>चुनी हुई</span>
+    </div>
+    <div class="legend" id="legendMb" hidden>
+      <span><i style="background:#94a3b8"></i>design line</span>
+      <span><i style="background:#16a34a"></i>बिछी pipe (MB)</span>
+      <span><i style="background:#f97316"></i>सड़क मरम्मत (MB)</span>
+      <span><i style="background:#d946ef"></i>चुनी entry</span>
+    </div>
+    <div id="busy" hidden>पढ़ रहा है…</div>
+    <div id="toast" hidden></div>
+  </div>
+</main>
+
+<script src="vendor/waterlite/src/core/spatial.js?v=0.3.0"></script>
+<script src="vendor/waterlite/src/io/xlsx_builder.js?v=0.3.0"></script>
+<script src="vendor/waterlite/src/io/dxf_reader.js?v=0.3.0"></script>
+<script src="vendor/waterlite/src/io/dxf_finalize.js?v=0.3.0"></script>
+<script src="vendor/waterlite/src/io/dxf_parser.js?v=0.3.0"></script>
+<script src="vendor/waterlite/src/io/pdf_core.js?v=0.3.0"></script>
+<script src="vendor/waterlite/src/io/pdf_parser.js?v=0.3.0"></script>
+<script src="src/geom.js?v=0.3.0"></script>
+<script src="src/tables.js?v=0.3.0"></script>
+<script src="src/linker.js?v=0.3.0"></script>
+<script src="src/mb.js?v=0.3.0"></script>
+<script src="src/ui.js?v=0.3.0"></script>
+<script src="src/marks.js?v=0.3.0"></script>
+<script src="src/dxf_out.js?v=0.3.0"></script>
+<script src="src/pdf_out.js?v=0.3.0"></script>
+<script src="src/ui_mb.js?v=0.3.0"></script>
+</body>
+</html>

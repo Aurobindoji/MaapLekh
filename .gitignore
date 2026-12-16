@@ -1,0 +1,9 @@
+node_modules/
+*.log
+# user outputs, never in the repo
+*.maaplekh-base.json
+*-MB-marked*.dxf
+*-MB-marked*.pdf
+*-MB-progress.xlsx
+*-MB-template.xlsx
+*-linking-report.csv
