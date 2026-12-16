@@ -31,7 +31,7 @@ App खुलते ही पूरी guide दिखती है ("मदद
 पूरा काम दिखाता है।
 
 ## Licence
-GPL-3.0 (`LICENSE`)। DXF / PDF पढ़ने वाला हिस्सा WaterLite (MIT) से है — `vendor/waterlite/` (उसका `LICENSE` और `VENDORED.md`)।
+GPL-3.0 (`LICENSE`)। DXF / PDF पढ़ने वाला हिस्सा WaterLite (MIT) से है — `vendor/waterlite/` (उसका `LICENSE` और `VENDORED.md`), और मूल PDF झलक के लिए pdf.js (Apache-2.0) — `vendor/pdfjs/`।
 
 ## Developers
 Tests: `node tests/run.js`। Desktop build: Tauri 2 (`src-tauri/`), `npm run build` (Rust + Tauri CLI चाहिए)।
