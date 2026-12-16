@@ -2,8 +2,8 @@
  "vendor/waterlite/src/io/dxf_finalize.js": "2d6fd54bb91750ee16215a55303593bc714227aaba1d6945048c1ad571ab778c",
  "vendor/waterlite/src/io/dxf_parser.js": "27dc3bab3728f75dd28467c51e008a6669cd6c7b0abe7dab28c8e81b63ce57e4",
  "vendor/waterlite/src/io/dxf_reader.js": "d312be349f7646411d5020f521e2b18b07d520a2016ed5909a83eb75c0b97fd0",
- "vendor/waterlite/src/io/pdf_core.js": "506b223f3f707ba5b182f2f1e97855babaae22cd9f8dd69f36bfb6e89e730322",
- "vendor/waterlite/src/io/pdf_parser.js": "4d7a70a8db3c144e1679d6d3ea0ddcd3908240d04a83a9bad1e1af2fdcf7ebb0",
+ "vendor/waterlite/src/io/pdf_core.js": "1485dcea0ddd06efa17fcad7abe55281d2da9915eb87ec5ba4a36ff14275b471",
+ "vendor/waterlite/src/io/pdf_parser.js": "1553559c86e6b9d46f1baae66f74271c52d0276542d439f555d55b4fadee480f",
  "vendor/waterlite/src/io/xlsx_builder.js": "c97dd7feac4a9c0d4bb0cea7792779c57c9e8b698364843e4d3660ab353611e9",
  "vendor/waterlite/src/core/spatial.js": "6b66c1427585f72ea523d9db463bfeb1db32780f7630b98511331545322607d3"
 }

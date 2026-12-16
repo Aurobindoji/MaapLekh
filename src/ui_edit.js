@@ -6,7 +6,7 @@
   const { S, esc } = UI;
   const $ = (id) => document.getElementById(id);
   const TT = (x) => ML.I18n.t(x);
-  S.tool = 'select'; S.selJn = null; S.drawPts = []; S.drawSnaps = []; S.mouseW = null; S.pipMul = 2.5;
+  S.tool = 'select'; S.selJn = null; S.selNode = null; S.drawPts = []; S.drawSnaps = []; S.mouseW = null; S.pipMul = 2.5;
   const canEdit = () => S.base && !S.base.locked && S.mode !== 'mb';
 
   // ---------------- finding things under the mouse ----------------
@@ -52,11 +52,13 @@
   document.querySelectorAll('#editBox [data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
   function changed() { UI.setDirty(true); UI.renderStats(); UI.renderTables(); renderEdit(); UI.draw(); }
-  function selectJunction(no) { S.selJn = no; if (no) S.sel = null; UI.renderManual(); UI.renderTables(); renderEdit(); UI.draw(); }
+  function selectJunction(no) { closeCtx(); S.selJn = no; if (no) { S.sel = null; S.selNode = null; } UI.renderManual(); UI.renderTables(); renderEdit(); UI.draw(); }
+  function selectNode(id) { closeCtx(); S.selNode = id; if (id) { S.sel = null; S.selJn = null; } UI.renderManual(); UI.renderTables(); renderEdit(); UI.draw(); schedulePip(true); }
   UI.hooks.selectJunction = selectJunction;
-  UI.hooks.selChanged = () => { renderEdit(); schedulePip(); };
+  UI.hooks.selChanged = () => { closeCtx(); S.selNode = null; renderEdit(); schedulePip(true); };
 
   UI.hooks.baseClick = (e) => {
+    closeCtx();
     const { px, py } = screenXY(e);
     if (S.tool === 'draw') {
       const n = nearestNode(px, py, 10);
@@ -84,10 +86,12 @@
       }
       changed(); return true;
     }
-    // select: a junction near the click wins over the line under it
+    // select: a junction near the click wins over a pipe joint, which wins over the line under it
     const j = nearestJunction(px, py, 9);
     if (j) { selectJunction(j.no); return true; }
-    S.selJn = null; renderEdit();
+    const n = nearestNode(px, py, 10);
+    if (n) { selectNode(n.id); return true; }
+    S.selJn = null; S.selNode = null; renderEdit();
     return false;
   };
   function finishDraw() {
@@ -104,17 +108,59 @@
   }
   $('map').addEventListener('dblclick', (e) => { if (S.tool === 'draw' && S.mode !== 'mb') { e.preventDefault(); finishDraw(); } });
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('ctxMenu').hidden) { closeCtx(); return; }
     if (S.mode === 'mb' || /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '')) return;
     if (e.key === 'Escape') {
       // one step back each time: picking pieces -> a tool -> the selection
       if (S.pick) UI.endPick();
       else if (S.tool !== 'select') setTool('select');
-      else if (S.sel || S.selJn) { S.sel = null; S.selJn = null; UI.renderManual(); UI.renderTables(); renderEdit(); UI.draw(); }
+      else if (S.sel || S.selJn || S.selNode) { S.sel = null; S.selJn = null; S.selNode = null; UI.renderManual(); UI.renderTables(); renderEdit(); UI.draw(); }
       return;
     }
     if (e.key === 'Enter' && S.tool === 'draw') finishDraw();
     if (e.key === 'Backspace' && S.tool === 'draw' && S.drawPts.length) { S.drawPts.pop(); S.drawSnaps.pop(); UI.draw(); }
   });
+
+  // ---------------- right-click pipe joint -> add junction ----------------
+  let ctxNode = null;
+  function closeCtx() { ctxNode = null; const m = $('ctxMenu'); if (m) m.hidden = true; }
+  function openCtx(n, px, py) {
+    if (!S.base || S.base.locked) return;
+    const existing = S.base.junctions.find((q) => q.found && q.x !== null && Math.abs(q.x - n.x) < 1e-6 && Math.abs(q.y - n.y) < 1e-6);
+    if (existing) { selectJunction(existing.no); UI.toast(TT('उस बिंदु पर पहले से junction है'), true); return; }
+    ctxNode = n;
+    S.selNode = n.id; S.sel = null; S.selJn = null;
+    UI.renderManual(); UI.renderTables(); renderEdit(); UI.draw();
+    const wrap = $('mapWrap'), m = $('ctxMenu');
+    const ww = wrap.clientWidth || 800, wh = wrap.clientHeight || 600;
+    m.style.left = Math.max(8, Math.min(px + 8, ww - 230)) + 'px';
+    m.style.top = Math.max(8, Math.min(py + 8, wh - 120)) + 'px';
+    m.hidden = false;
+    $('ctxJnNo').value = '';
+    $('ctxJnNo').focus();
+  }
+  function submitCtx() {
+    if (!ctxNode || !S.base || S.base.locked) return;
+    const val = $('ctxJnNo').value;
+    const r = ML.Linker.addJunction(S.base, val, ctxNode.x, ctxNode.y);
+    if (!r.ok) { UI.toast(TT(r.msg), true); $('ctxJnNo').focus(); return; }
+    closeCtx();
+    selectJunction(ML.Tables.normLabel(val));
+    changed();
+  }
+  $('map').addEventListener('contextmenu', (e) => {
+    if (S.mode === 'mb' || !S.base || !S.network) return;
+    e.preventDefault();
+    if (S.base.locked) { UI.toast('Base lock है — सुधार के लिए lock हटाएँ', true); return; }
+    const { px, py } = screenXY(e);
+    const n = nearestNode(px, py, 14) || (S.selNode && S.network.nodes.find((q) => q.id === S.selNode));
+    if (!n) { closeCtx(); UI.toast('जोड़ (joint) के पास click करें', true); return; }
+    openCtx(n, px, py);
+  });
+  $('ctxJnAdd').addEventListener('click', submitCtx);
+  $('ctxCancel').addEventListener('click', closeCtx);
+  $('ctxJnNo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitCtx(); } });
+  document.addEventListener('mousedown', (e) => { if (!$('ctxMenu').hidden && !$('ctxMenu').contains(e.target) && e.button === 0) closeCtx(); });
 
   // ---------------- the selection card ----------------
   function renderEdit() {
@@ -128,6 +174,7 @@
     const card = $('editSel');
     const l = S.sel && b.lines.find((x) => x.no === S.sel);
     const j = S.selJn && b.junctions.find((x) => x.no === S.selJn);
+    const sn = !j && !l && S.selNode && S.network && S.network.nodes.find((x) => x.id === S.selNode);
     if (j) {
       const warnTxt = j.mid ? `Line ${j.midLine} के बीच में — जोड़ पर नहीं` : j.suspect ? `शायद pipe के बीच में (${j.suspectWith.join(' और ')} यहाँ मिलती हैं)` : '';
       card.innerHTML = `<div class="editcard"><b>Junction ${esc(j.no)}</b>${warnTxt ? ` — <span style="color:#ea580c">${esc(warnTxt)}</span>` : ''}
@@ -139,6 +186,11 @@
         <label class="check"><input type="checkbox" data-act="ckline" ${l.checked ? 'checked' : ''}> जाँची गई ✔ (मूल drawing से मिलाकर)</label>
         ${edit ? `<div class="row"><input data-in="lineno" value="${esc(l.no)}"><button class="btn small" data-act="renline">नंबर बदलें</button></div>
         <div class="row wrap"><button class="btn small ghost danger" data-act="delline">Line हटाएँ</button></div>` : ''}</div>`;
+    } else if (sn) {
+      const ed = edit
+        ? '<div class="row"><input data-in="newjn" placeholder="जैसे J-120" autocomplete="off"><button class="btn small primary" data-act="addjnnode">यहाँ जंक्शन जोड़ें</button></div><div class="muted">नक्शे पर right-click करके भी यहाँ जंक्शन जोड़ सकते हैं।</div>'
+        : '';
+      card.innerHTML = `<div class="editcard"><b>पाइप जोड़</b>${ed}</div>`;
     } else card.innerHTML = `<div class="muted">${esc('कोई line या junction चुनें — नक्शे पर या तालिका में।')}</div>`;
   }
   $('editSel').addEventListener('click', (ev) => {
@@ -146,6 +198,13 @@
     if (!act || ev.target.type === 'checkbox') return;
     const b = S.base;
     let r = null;
+    if (act === 'addjnnode') {
+      const sn = S.selNode && S.network && S.network.nodes.find((x) => x.id === S.selNode);
+      if (!sn) return;
+      const v = $('editSel').querySelector('[data-in="newjn"]').value;
+      r = ML.Linker.addJunction(b, v, sn.x, sn.y);
+      if (r.ok) { S.selNode = null; S.selJn = ML.Tables.normLabel(v); }
+    }
     if (act === 'renjn') { const v = $('editSel').querySelector('[data-in="jnno"]').value; r = ML.Linker.renameJunction(b, S.selJn, v); if (r.ok) S.selJn = ML.Tables.normLabel(v); }
     if (act === 'deljn') { if (!confirm(TT(`Junction ${S.selJn} हटाएँ?`))) return; r = ML.Linker.deleteJunction(b, S.selJn); if (r.ok) S.selJn = null; }
     if (act === 'movejn') { setTool('movejn'); return; }
@@ -162,7 +221,7 @@
     else return;
     changed();
   });
-  UI.hooks.baseChanged.push(() => { if (S.base && !S.base.locked && S.tool !== 'select' && !canEdit()) setTool('select'); renderEdit(); });
+  UI.hooks.baseChanged.push(() => { closeCtx(); S.selNode = null; if (S.base && !S.base.locked && S.tool !== 'select' && !canEdit()) setTool('select'); renderEdit(); });
   $('tabLines').addEventListener('click', () => setTimeout(renderEdit, 0));
   $('lockBase').addEventListener('change', () => { setTool('select'); renderEdit(); });
 
@@ -185,6 +244,8 @@
     }
     const sj = S.selJn && b.junctions.find((x) => x.no === S.selJn);
     if (sj && sj.x !== null) { ring(sj.x, sj.y, 10, '#d946ef', 3); }
+    const sn = S.selNode && S.network && S.network.nodes.find((x) => x.id === S.selNode);
+    if (sn) { ctx.fillStyle = '#06b6d4'; ctx.beginPath(); ctx.arc(UI.sx(sn.x), UI.sy(sn.y), 4.5, 0, Math.PI * 2); ctx.fill(); ring(sn.x, sn.y, 10, '#06b6d4', 2.5); }
     if (S.tool === 'draw' && S.drawPts.length) {
       const pts = S.drawPts.concat(S.mouseW ? [S.mouseW] : []);
       ctx.setLineDash([6, 4]); ctx.strokeStyle = '#d946ef'; ctx.lineWidth = 2.5; UI.path(pts); ctx.stroke(); ctx.setLineDash([]);
@@ -208,39 +269,126 @@
 
   // ---------------- live preview of the original drawing (top right) ----------------
   const pip = $('pip'), pc = $('pipCanvas'), pctx = pc.getContext('2d');
-  let pipQueued = false;
+  const MAX_PDF_SCALE = 48, MAX_TILE_SIDE = 2200;
+  let pipQueued = false, pipImmediate = false;
+  let tileTimer = null, tileTask = null, tilePending = null;
   // a timer, not requestAnimationFrame: frames stop when the window is in the background, the timer does not
-  function schedulePip() { if (!pipQueued) { pipQueued = true; setTimeout(() => { pipQueued = false; try { drawPip(); } catch (e) { console.error(e); } }, 16); } }
-  UI.hooks.after.push(schedulePip);
-  $('pipOn').addEventListener('change', schedulePip);
-  $('pipPlus').addEventListener('click', () => { S.pipMul = Math.min(40, S.pipMul * 1.6); drawPip(); });
-  $('pipMinus').addEventListener('click', () => { S.pipMul = Math.max(0.3, S.pipMul / 1.6); drawPip(); });
+  function schedulePip(immediate) {
+    pipImmediate = pipImmediate || !!immediate;
+    if (!pipQueued) {
+      pipQueued = true;
+      setTimeout(() => {
+        const imm = pipImmediate; pipQueued = false; pipImmediate = false;
+        try { drawPip(imm); } catch (e) { console.error(e); }
+      }, 16);
+    }
+  }
+  UI.hooks.after.push(() => schedulePip(false));
+  $('pipOn').addEventListener('change', () => schedulePip(true));
+  $('pipPlus').addEventListener('click', () => { S.pipMul = Math.min(40, S.pipMul * 1.6); drawPip(true); });
+  $('pipMinus').addEventListener('click', () => { S.pipMul = Math.max(0.3, S.pipMul / 1.6); drawPip(true); });
+  pc.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    S.pipMul = Math.max(0.3, Math.min(40, S.pipMul * (e.deltaY < 0 ? 1.25 : 1 / 1.25)));
+    drawPip(true);
+  }, { passive: false });
   let pipSize = 0;
-  $('pipSize').addEventListener('click', () => { pipSize = (pipSize + 1) % 3; pip.classList.toggle('size1', pipSize === 1); pip.classList.toggle('size2', pipSize === 2); drawPip(); });
+  $('pipSize').addEventListener('click', () => { pipSize = (pipSize + 1) % 3; pip.classList.toggle('size1', pipSize === 1); pip.classList.toggle('size2', pipSize === 2); drawPip(true); });
 
-  // world (m) -> pixel of the whole-page PDF image: undo the scale and the page rotation the parser applied,
-  // then pdf.js's own viewport (same rotation) at the image's scale
-  function pdfImagePoint(wx, wy) {
-    const meta = S.parsed && S.parsed.meta, im = S.pdfImg, page = S.pdfPage;
-    const f = (meta.pdfScaleInfo && meta.pdfScaleInfo.factor) || 1, k = S.unitScale || 1, rot = meta.rotate || 0;
-    const [vx0, vy0, vx1, vy1] = page.view;
-    const mbW = Math.abs(vx1 - vx0), mbH = Math.abs(vy1 - vy0);
-    const rx = wx / (f * k), ry = wy / (f * k);
-    let x = rx, y = ry;
-    if (rot === 90) { y = rx; x = mbW - ry; } else if (rot === 180) { x = mbW - rx; y = mbH - ry; } else if (rot === 270) { x = ry; y = mbH - rx; }
-    const [u, w] = im.vp.convertToViewportPoint(x, y);
-    return { u, w, pxPerM: im.scale / (f * k) };
+  function cancelPdfTile() {
+    if (tileTimer) { clearTimeout(tileTimer); tileTimer = null; }
+    if (tileTask) { try { tileTask.cancel(); } catch (_) {} tileTask = null; tilePending = null; }
   }
 
-  function drawPip() {
+  // world (m) -> PDF user space: undo the scale and page rotation the parser applied
+  function worldToPdfUser(wx, wy) {
+    const meta = S.parsed && S.parsed.meta, page = S.pdfPage;
+    const fk = (((meta && meta.pdfScaleInfo && meta.pdfScaleInfo.factor) || 1) * (S.unitScale || 1)) || 1;
+    const rot = (meta && meta.rotate) || 0;
+    const [vx0, vy0, vx1, vy1] = page.view;
+    const mbW = Math.abs(vx1 - vx0), mbH = Math.abs(vy1 - vy0);
+    const rx = wx / fk, ry = wy / fk;
+    let x = rx, y = ry;
+    if (rot === 90) { y = rx; x = mbW - ry; } else if (rot === 180) { x = mbW - rx; y = mbH - ry; } else if (rot === 270) { x = ry; y = mbH - rx; }
+    return { x, y, fk };
+  }
+
+  function drawPdfSource(src, pt, kp, W, H) {
+    const [u, v] = src.vp.convertToViewportPoint(pt.x, pt.y);
+    const pxPerM = src.scale / pt.fk;
+    const sw = W * pxPerM / kp, sh = H * pxPerM / kp;
+    const sx0 = u - sw / 2, sy0 = v - sh / 2, sx1 = u + sw / 2, sy1 = v + sh / 2;
+    const iw = src.img.width, ih = src.img.height;
+    const cx0 = Math.max(0, sx0), cy0 = Math.max(0, sy0), cx1 = Math.min(iw, sx1), cy1 = Math.min(ih, sy1);
+    const covered = sx0 >= -0.5 && sy0 >= -0.5 && sx1 <= iw + 0.5 && sy1 <= ih + 0.5;
+    if (cx1 > cx0 && cy1 > cy0) {
+      const dx = ((cx0 - sx0) / sw) * W, dy = ((cy0 - sy0) / sh) * H;
+      const dw = ((cx1 - cx0) / sw) * W, dh = ((cy1 - cy0) / sh) * H;
+      pctx.drawImage(src.img, cx0, cy0, cx1 - cx0, cy1 - cy0, dx, dy, dw, dh);
+    }
+    return { covered, pxPerM };
+  }
+
+  function schedulePdfTile(page, pt, kp, W, H, renderDpr, immediate) {
+    const tileScale = Math.min(MAX_PDF_SCALE, kp * renderDpr * pt.fk);
+    const visW = W * renderDpr, visH = H * renderDpr;
+    const pad = Math.max(1.15, Math.min(1.6, MAX_TILE_SIDE / Math.max(visW, visH)));
+    const tw = Math.max(64, Math.round(visW * pad)), th = Math.max(64, Math.round(visH * pad));
+    const vp0 = page.getViewport({ scale: tileScale });
+    const [u0, v0] = vp0.convertToViewportPoint(pt.x, pt.y);
+    const ox = Math.round(u0 - tw / 2), oy = Math.round(v0 - th / 2);
+    if (tilePending && tilePending.page === page && tilePending.fk === pt.fk &&
+        Math.abs(tilePending.scale - tileScale) / tileScale < 0.1) {
+      const [pu, pv] = tilePending.vp0.convertToViewportPoint(pt.x, pt.y);
+      const pVisW = visW * (tilePending.scale / tileScale);
+      const pVisH = visH * (tilePending.scale / tileScale);
+      if (pu - pVisW / 2 >= tilePending.ox && pv - pVisH / 2 >= tilePending.oy &&
+          pu + pVisW / 2 <= tilePending.ox + tilePending.tw && pv + pVisH / 2 <= tilePending.oy + tilePending.th) {
+        return;
+      }
+    }
+    if (tileTimer) clearTimeout(tileTimer);
+    tileTimer = setTimeout(async () => {
+      tileTimer = null;
+      if (S.pdfPage !== page) return;
+      if (tileTask) { try { tileTask.cancel(); } catch (_) {} tileTask = null; tilePending = null; }
+      const c = document.createElement('canvas');
+      c.width = tw; c.height = th;
+      const cc = c.getContext('2d');
+      cc.fillStyle = '#ffffff'; cc.fillRect(0, 0, tw, th);
+      const vp = page.getViewport({ scale: tileScale, offsetX: -ox, offsetY: -oy });
+      const task = page.render({ canvasContext: cc, viewport: vp });
+      tileTask = task;
+      tilePending = { page, fk: pt.fk, scale: tileScale, ox, oy, tw, th, vp0 };
+      try {
+        await task.promise;
+        if (task !== tileTask || S.pdfPage !== page) return;
+        const img = window.createImageBitmap ? await createImageBitmap(c) : c;
+        if (task !== tileTask || S.pdfPage !== page) { if (img && img.close) img.close(); return; }
+        if (S.pdfTile && S.pdfTile.img && S.pdfTile.img.close) S.pdfTile.img.close();
+        S.pdfTile = { page, img, vp, scale: tileScale, fk: pt.fk };
+        tileTask = null; tilePending = null;
+        drawPip(false);
+      } catch (e) {
+        if (task === tileTask) { tileTask = null; tilePending = null; }
+        if (!(e && e.name === 'RenderingCancelledException')) console.warn('pdf tile', e);
+      }
+    }, immediate ? 0 : 80);
+  }
+
+  function drawPip(immediate) {
     const on = $('pipOn').checked && !!S.layers;
     pip.hidden = !on && !($('pipOn').checked && S.base && !S.layers);
-    if (pip.hidden) return;
-    const dpr = window.devicePixelRatio || 1, W = pc.clientWidth || 400, H = pc.clientHeight || 280;
-    if (pc.width !== Math.round(W * dpr) || pc.height !== Math.round(H * dpr)) { pc.width = Math.round(W * dpr); pc.height = Math.round(H * dpr); }
-    pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (pip.hidden) { cancelPdfTile(); return; }
+    const dpr = window.devicePixelRatio || 1;
+    const rect = pc.getBoundingClientRect();
+    const W = rect.width || pc.clientWidth || 400, H = rect.height || pc.clientHeight || 280;
+    const bw = Math.max(1, Math.round(W * dpr)), bh = Math.max(1, Math.round(H * dpr));
+    if (pc.width !== bw || pc.height !== bh) { pc.width = bw; pc.height = bh; }
+    pctx.setTransform(bw / W, 0, 0, bh / H, 0, 0);
     pctx.fillStyle = UI.dark() ? '#0b1220' : '#ffffff'; pctx.fillRect(0, 0, W, H);
     if (!S.layers) {
+      cancelPdfTile();
       pctx.fillStyle = '#94a3b8'; pctx.font = '12.5px "Segoe UI", "Nirmala UI", sans-serif'; pctx.textAlign = 'center';
       pctx.fillText(TT('मूल drawing खुली नहीं — "DXF / PDF चुनें" से वही drawing फिर जोड़ें'), W / 2, H / 2);
       $('pipFoot').textContent = '';
@@ -251,6 +399,7 @@
     const b = S.base;
     const l = b && S.sel && b.lines.find((x) => x.no === S.sel);
     const j = b && S.selJn && b.junctions.find((x) => x.no === S.selJn);
+    const sn = !l && !j && S.selNode && S.network && S.network.nodes.find((x) => x.id === S.selNode);
     if (S.mouseW) { cx = S.mouseW.x; cy = S.mouseW.y; mode = TT('mouse के आस-पास'); }
     else if (l && l.pts) {
       const xs = l.pts.map((p) => p.x), ys = l.pts.map((p) => p.y);
@@ -259,21 +408,39 @@
       kp = Math.min(W / Math.max(x1 - x0, 80) / 1.5, H / Math.max(y1 - y0, 80) / 1.5) * (S.pipMul / 2.5);
       mode = `Line ${l.no}`;
     } else if (j && j.x !== null) { cx = j.x; cy = j.y; mode = `Junction ${j.no}`; }
+    else if (sn) { cx = sn.x; cy = sn.y; mode = TT('पाइप जोड़'); }
 
     const asPdf = !!(S.pdfPage && S.parsed && S.parsed.meta && S.parsed.meta.isPdf);
-    if (asPdf && S.pdfImg) kp = Math.min(kp, pdfImagePoint(cx, cy).pxPerM * 1.25 / dpr); // never finer than the image
-    const X = (x) => (x - cx) * kp + W / 2, Y = (y) => H / 2 - (y - cy) * kp;
-    const vx0 = cx - W / 2 / kp, vx1 = cx + W / 2 / kp, vy0 = cy - H / 2 / kp, vy1 = cy + H / 2 / kp;
-    if (asPdf && S.pdfImg) {
-      // cut the part around (cx, cy) out of the whole-page image: instant, nothing loads while panning
-      const p = pdfImagePoint(cx, cy);
-      const sw = W * p.pxPerM / kp, sh = H * p.pxPerM / kp;
-      pctx.imageSmoothingEnabled = true; pctx.imageSmoothingQuality = 'high';
+    if (tilePending && tilePending.page !== S.pdfPage) cancelPdfTile();
+    if (asPdf && (S.pdfImg || (S.pdfPage && !S.pdfImgBusy))) {
+      const pt = worldToPdfUser(cx, cy);
+      const renderDpr = Math.max(dpr, 2);
+      kp = Math.min(kp, MAX_PDF_SCALE / (pt.fk * renderDpr));
+      const X = (x) => (x - cx) * kp + W / 2, Y = (y) => H / 2 - (y - cy) * kp;
+      const needPxPerM = kp * dpr;
       pctx.fillStyle = '#ffffff'; pctx.fillRect(0, 0, W, H);
-      pctx.drawImage(S.pdfImg.img, p.u - sw / 2, p.w - sh / 2, sw, sh, 0, 0, W, H);
-      drawPipOverlay(l, j, mode, X, Y, W, H, 'PDF');
+      pctx.imageSmoothingEnabled = true; pctx.imageSmoothingQuality = 'high';
+      if (S.pdfImg) drawPdfSource(S.pdfImg, pt, kp, W, H);
+      const imgPxPerM = S.pdfImg ? S.pdfImg.scale / pt.fk : 0;
+      const imgSharp = !!(S.pdfImg && imgPxPerM >= needPxPerM * 1.1);
+      const tile = S.pdfTile && S.pdfTile.page === S.pdfPage && S.pdfTile.fk === pt.fk ? S.pdfTile : null;
+      let tileSharp = false;
+      if (tile && (!S.pdfImg || tile.scale > S.pdfImg.scale)) {
+        const r = drawPdfSource(tile, pt, kp, W, H);
+        tileSharp = r.covered && r.pxPerM >= needPxPerM * 0.9 && r.pxPerM <= needPxPerM * 2.6;
+      }
+      if (!imgSharp && !tileSharp) {
+        schedulePdfTile(S.pdfPage, pt, kp, W, H, renderDpr, !!immediate);
+        drawPipOverlay(l, j, sn, mode, X, Y, W, H, 'PDF…');
+      } else {
+        if (tileTimer) { clearTimeout(tileTimer); tileTimer = null; }
+        drawPipOverlay(l, j, sn, mode, X, Y, W, H, 'PDF');
+      }
       return;
     }
+    if (!asPdf || S.pdfImgBusy) cancelPdfTile();
+    const X = (x) => (x - cx) * kp + W / 2, Y = (y) => H / 2 - (y - cy) * kp;
+    const vx0 = cx - W / 2 / kp, vx1 = cx + W / 2 / kp, vy0 = cy - H / 2 / kp, vy1 = cy + H / 2 / kp;
     pctx.save();
     pctx.setTransform(dpr * kp, 0, 0, -dpr * kp, dpr * (W / 2 - cx * kp), dpr * (H / 2 + cy * kp));
     pctx.lineCap = 'round'; pctx.lineJoin = 'round';
@@ -292,12 +459,13 @@
         pctx.font = `${px}px "Segoe UI", "Nirmala UI", sans-serif`; pctx.fillText(t.text, 0, 0); pctx.restore();
       }
     }
-    drawPipOverlay(l, j, mode, X, Y, W, H, asPdf && S.pdfImgBusy ? TT('PDF तैयार हो रहा है…') : '');
+    drawPipOverlay(l, j, sn, mode, X, Y, W, H, asPdf && S.pdfImgBusy ? TT('PDF तैयार हो रहा है…') : '');
   }
-  function drawPipOverlay(l, j, mode, X, Y, W, H, tag) {
+  function drawPipOverlay(l, j, sn, mode, X, Y, W, H, tag) {
     // what is selected, drawn over the original
     if (l && l.pts) { pctx.strokeStyle = '#d946ef'; pctx.lineWidth = 3; pctx.beginPath(); l.pts.forEach((p, i) => (i ? pctx.lineTo(X(p.x), Y(p.y)) : pctx.moveTo(X(p.x), Y(p.y)))); pctx.stroke(); }
     if (j && j.x !== null) { pctx.strokeStyle = '#d946ef'; pctx.lineWidth = 2.5; pctx.beginPath(); pctx.arc(X(j.x), Y(j.y), 9, 0, Math.PI * 2); pctx.stroke(); }
+    if (sn) { pctx.strokeStyle = '#06b6d4'; pctx.lineWidth = 2.5; pctx.beginPath(); pctx.arc(X(sn.x), Y(sn.y), 9, 0, Math.PI * 2); pctx.stroke(); }
     if (mode === TT('mouse के आस-पास')) { pctx.strokeStyle = '#ef4444'; pctx.lineWidth = 1; pctx.beginPath(); pctx.moveTo(W / 2 - 10, H / 2); pctx.lineTo(W / 2 + 10, H / 2); pctx.moveTo(W / 2, H / 2 - 10); pctx.lineTo(W / 2, H / 2 + 10); pctx.stroke(); }
     $('pipFoot').textContent = `${mode} · ×${S.pipMul.toFixed(1)}${tag ? ' · ' + tag : ''}`;
   }

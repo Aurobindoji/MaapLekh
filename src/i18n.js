@@ -25,7 +25,7 @@
     'Junction X,Y सहनशीलता (m)': 'Junction X,Y tolerance (m)', 'लंबाई अंतर चेतावनी (%)': 'Length difference warning (%)', 'जोड़ें': 'Link',
     'समस्याएँ': 'Problems', 'नहीं जुड़ी': 'Not linked', 'चेतावनी': 'Warning', 'ठीक': 'OK', 'सभी': 'All', 'गलत': 'Wrong',
     'Drawing पर हिस्से चुनें': 'Pick pieces on the drawing', 'यह जोड़ें': 'Link these', 'रद्द': 'Cancel', 'सहेजें': 'Save',
-    'Base सहेजें (.json)': 'Save base (.json)', 'जाँच रिपोर्ट (CSV)': 'Check report (CSV)',
+    'Base सहेजें (.json)': 'Save base (.json)', 'Pipe / Junction तालिका (.xlsx)': 'Pipe / Junction tables (.xlsx)', 'जाँच रिपोर्ट (CSV)': 'Check report (CSV)',
     'Base lock करें (इसके बाद जोड़ना बदला नहीं जा सकता; पड़ाव 2 की MB entries इसी पर)': 'Lock the base (linking cannot change after this; MB entries sit on it)',
     'MB Excel / CSV डालें': 'Load MB Excel / CSV', '+ नई entry': '+ New entry', 'अधिक माप की सहनशीलता (%)': 'Over-measure tolerance (%)',
     'नई entry': 'New entry', 'MB No': 'MB No', 'पृष्ठ': 'Page', 'मद सं': 'Item No', 'दिनांक': 'Date', 'प्रकार': 'Type', 'मद': 'Item',
@@ -117,6 +117,8 @@
     'सुधार और जाँच': 'Corrections and checks', 'चुनें': 'Select', 'नई line खींचें': 'Draw a new line', 'Junction जोड़ें': 'Add junction',
     'मूल drawing': 'Original drawing', 'दूर': 'Zoom out', 'पास': 'Zoom in', 'नंबर बदलें': 'Rename', 'दूसरे जोड़ पर ले जाएँ': 'Move to another joint',
     'Line हटाएँ': 'Delete line', 'कोई line या junction चुनें — नक्शे पर या तालिका में।': 'Pick a line or a junction — on the map or in the table.',
+    'यहाँ जंक्शन जोड़ें?': 'Add junction here?', 'यहाँ जंक्शन जोड़ें': 'Add junction here', 'जैसे J-120': 'e.g. J-120',
+    'पाइप जोड़': 'Pipe joint', 'नक्शे पर right-click करके भी यहाँ जंक्शन जोड़ सकते हैं।': 'You can also right-click on the map to add a junction here.',
     'लाइन सं': 'Line No', 'Table': 'Table', 'Drawing में लिखी': 'Written in the drawing', 'उस दिन तक': 'by that date', 'हिन्दी / English': 'Hindi / English', 'से': 'From', 'तक': 'To', 'व्यास': 'Dia', 'सामग्री': 'Material'
   };
 

@@ -62,8 +62,13 @@
   const stem = () => (S.fileName || 'project').replace(/\.[^.]+$/, '');
 
   // ---------------- the original PDF page, for the preview (pdf.js) ----------------
+  function clearPdf() {
+    if (S.pdfImg && S.pdfImg.img && S.pdfImg.img.close) S.pdfImg.img.close();
+    if (S.pdfTile && S.pdfTile.img && S.pdfTile.img.close) S.pdfTile.img.close();
+    S.pdfPage = null; S.pdfImg = null; S.pdfTile = null;
+  }
   async function loadPdfPage(bytes, pageIndex) {
-    S.pdfPage = null; S.pdfImg = null;
+    clearPdf();
     if (!bytes || !window.pdfjsLib) return;
     try {
       if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
@@ -102,7 +107,7 @@
         const isPdf = /\.pdf$/i.test(file.name);
         const bytes = isPdf ? new Uint8Array(await file.arrayBuffer()) : null;
         S.parsed = isPdf ? await WL.PdfParser.parsePDF(bytes, { pageIndex: 0 }) : WL.DxfParser.parseDXF(await file.text());
-        S.pdfBytes = bytes; S.pdfPage = null; S.pdfImg = null;
+        S.pdfBytes = bytes; clearPdf();
         makeLayers(); draw();
         if (isPdf) loadPdfPage(bytes, 0);
         toast(`मूल drawing जुड़ी: ${file.name}`);
@@ -123,7 +128,7 @@
         S.parsed = await WL.PdfParser.parsePDF(S.pdfBytes, { pageIndex: 0 });
         loadPdfPage(S.pdfBytes, 0);
       } else {
-        S.pdfBytes = null; S.pdfPage = null; S.pdfImg = null;
+        S.pdfBytes = null; clearPdf();
         S.parsed = WL.DxfParser.parseDXF(await file.text());
       }
       afterParse();
@@ -309,9 +314,26 @@
   $('tabLines').addEventListener('click', (ev) => { const tr = ev.target.closest('tr[data-line]'); if (tr) selectLine(tr.dataset.line, true); });
   $('tabIssues').addEventListener('click', (ev) => {
     const tr = ev.target.closest('tr[data-issue]'); if (!tr) return;
-    const i = $('tabIssues')._list[Number(tr.dataset.issue)];
-    if (i.line) selectLine(i.line, true);
-    else if (i.x !== undefined && i.x !== null) { zoomTo(i.x, i.y, 40); }
+    const idx = tr.dataset.issue;
+    const i = $('tabIssues')._list[Number(idx)];
+    if (i.line) {
+      selectLine(i.line, true);
+      const l = S.base.lines.find((x) => x.no === i.line);
+      if (l && l.pts && l.pts.length >= 2) flashAt({ pts: l.pts, level: i.level });
+      else if (l) {
+        const j = S.base.junctions.find((q) => (q.no === l.from || q.no === l.to) && q.found && q.x !== null);
+        if (j) { zoomTo(j.x, j.y, 40); flashAt({ x: j.x, y: j.y, level: i.level }); }
+      }
+    } else if (i.jn || (i.x !== undefined && i.x !== null)) {
+      const j = i.jn ? S.base.junctions.find((q) => q.no === i.jn && q.found && q.x !== null) : null;
+      const x = (i.x !== undefined && i.x !== null) ? i.x : (j ? j.x : null);
+      const y = (i.y !== undefined && i.y !== null) ? i.y : (j ? j.y : null);
+      if (j && hooks.selectJunction) hooks.selectJunction(j.no);
+      if (x !== null && y !== null) { zoomTo(x, y, 40); flashAt({ x, y, level: i.level }); }
+    }
+    $('tabIssues').querySelectorAll('tr.sel').forEach((r) => r.classList.remove('sel'));
+    const row = $('tabIssues').querySelector(`tr[data-issue="${idx}"]`);
+    if (row) row.classList.add('sel');
   });
   $('tabJns').addEventListener('click', (ev) => {
     const tr = ev.target.closest('tr[data-jn]'); if (!tr) return;
@@ -383,6 +405,11 @@
     const ok = await download(`${stem()}.maaplekh-base.json`, JSON.stringify(doc), 'application/json');
     if (ok !== false) setDirty(false);
   });
+  $('saveBaseXlsx').addEventListener('click', () => {
+    if (!S.base) return;
+    const bytes = ML.Tables.exportBaseXlsx(S.base, ML.I18n.t);
+    download(`${stem()}-base-tables.xlsx`, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  });
   $('saveReport').addEventListener('click', () => {
     const b = S.base;
     const q = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -400,7 +427,7 @@
       if (!doc || doc.app !== 'MaapLekh' || (doc.kind !== 'base' && doc.kind !== 'project') || !doc.base || !doc.network) throw new Error('यह MaapLekh की base / project file नहीं');
       S.fileName = doc.drawing && doc.drawing.name || f.name;
       S.network = doc.network; S.base = doc.base; S.unitScale = doc.drawing.unitScale || 1;
-      S.parsed = null; S.sel = null; S.layers = null; S.bgTexts = null;
+      S.parsed = null; S.sel = null; S.layers = null; S.bgTexts = null; clearPdf();
       S.tableSrc = {}; if (doc.tables.pipe) S.tableSrc.pipe = doc.tables.pipe; if (doc.tables.junction) S.tableSrc.junction = doc.tables.junction;
       $('drawingInfo').innerHTML = `<b>${esc(S.fileName)}</b> — सहेजी base से खोली (${esc(doc.saved || '')})`;
       $('layerBox').hidden = true; showTables();
@@ -478,6 +505,55 @@
     ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y))));
   }
+  let pulse = null, pulseRaf = 0;
+  function flashAt({ pts = null, x = null, y = null, level = 'warn' } = {}) {
+    if (pts && pts.length >= 2 && (x === null || y === null)) {
+      const m = ML.Geom.pointAt(pts, ML.Geom.length(pts) / 2);
+      x = m.x; y = m.y;
+    }
+    if ((x === null || y === null) && (!pts || pts.length < 2)) return;
+    if (pulseRaf) cancelAnimationFrame(pulseRaf);
+    pulse = { pts, x, y, level, t0: performance.now(), dur: 2400 };
+    const step = (now) => {
+      if (!pulse) return;
+      if (now - pulse.t0 >= pulse.dur) { pulse = null; pulseRaf = 0; drawMain(); return; }
+      drawMain();
+      pulseRaf = requestAnimationFrame(step);
+    };
+    drawMain();
+    pulseRaf = requestAnimationFrame(step);
+  }
+  function drawPulse() {
+    if (!pulse || S.mode === 'mb') return;
+    const u = Math.max(0, Math.min(1, (performance.now() - pulse.t0) / pulse.dur));
+    const fade = u > 0.75 ? (1 - u) / 0.25 : 1;
+    const col = pulse.level === 'error' ? '#f43f5e' : pulse.level === 'info' ? '#38bdf8' : '#f97316';
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (pulse.pts && pulse.pts.length >= 2) {
+      const w = 0.5 + 0.5 * Math.sin(u * Math.PI * 6);
+      ctx.globalAlpha = (0.22 + 0.30 * w) * fade;
+      ctx.strokeStyle = col; ctx.lineWidth = 10 + 10 * w;
+      path(pulse.pts); ctx.stroke();
+      ctx.globalAlpha = (0.7 + 0.3 * w) * fade;
+      ctx.lineWidth = 4.5;
+      path(pulse.pts); ctx.stroke();
+    }
+    if (pulse.x !== null && pulse.y !== null) {
+      const cx = sx(pulse.x), cy = sy(pulse.y);
+      for (let k = 0; k < 2; k++) {
+        const ph = (u * 3 + k * 0.5) % 1;
+        const r = 8 + ph * 34;
+        ctx.globalAlpha = (1 - ph) * 0.9 * fade;
+        ctx.strokeStyle = col; ctx.lineWidth = 3.5 - ph * 2;
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+      }
+      const cr = 10 + 3 * Math.sin(u * Math.PI * 6);
+      ctx.globalAlpha = 0.95 * fade;
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
   function draw() { drawMain(); for (const f of hooks.after) f(); }
   function drawMain() {
     const w = W(), h = H();
@@ -550,6 +626,7 @@
         }
       }
     }
+    drawPulse();
   }
 
   // ---------------- the drawing by layers (live layer preview + faint background) ----------------
@@ -632,14 +709,15 @@
 
   // pan / zoom / click
   let drag = null;
-  cv.addEventListener('mousedown', (e) => { drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy, moved: false }; });
+  cv.addEventListener('mousedown', (e) => { if (e.button !== 0) return; drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy, moved: false }; });
   window.addEventListener('mousemove', (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add('dragging'); }
     S.view.cx = drag.cx - dx / S.view.k; S.view.cy = drag.cy + dy / S.view.k; draw();
   });
   window.addEventListener('mouseup', (e) => {
+    cv.classList.remove('dragging');
     if (drag && !drag.moved && e.target === cv) onClick(e);
     drag = null;
   });
@@ -692,6 +770,6 @@
 
   function renderAll() { renderStats(); renderTables(); renderManual(); draw(); for (const h of hooks.baseChanged) h(); }
   if (tauri()) tauri()('page_ready').catch(() => {});
-  window.MLUI = { S, hooks, endPick, setDirty, dark, PAL, visibleOn, makeLayers, selectLine, renderTables, renderStats, renderManual, nearestLink, draw, fitBox, fitView, zoomTo, toast, busy, download, esc, f2, sx, sy, wx, wy, ctx, path, stem, renderAll };
+  window.MLUI = { S, hooks, endPick, setDirty, dark, PAL, visibleOn, makeLayers, selectLine, renderTables, renderStats, renderManual, nearestLink, draw, fitBox, fitView, zoomTo, flashAt, toast, busy, download, esc, f2, sx, sy, wx, wy, ctx, path, stem, renderAll };
   resize();
 })();

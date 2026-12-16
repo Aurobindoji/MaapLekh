@@ -928,30 +928,117 @@
   }
 
   // --- AutoCAD Wide-Polyline Ribbon Collapse (converts paired thin triangles -> centerline) ---
+  // [MaapLekh fix] Reconstructs quads from consecutive triangle pairs, chains consecutive quads along shared
+  // cross-section caps into continuous centerlines (preserving short bend segments) without diagonal offsets.
   function tryExtractRibbonCenterline(subpaths) {
-    // AutoCAD plots wide PLINE segments as pairs of skinny triangles sharing a diagonal
     if (!subpaths || subpaths.length === 0) return null;
-    const out = [];
+    const TOL = 0.02;
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const mid = (a, b) => ({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, z: 0 });
+    const samePt = (a, b) => Math.abs(a.x - b.x) <= TOL && Math.abs(a.y - b.y) <= TOL;
+    const sameEdge = (e1, e2) => (samePt(e1[0], e2[0]) && samePt(e1[1], e2[1])) || (samePt(e1[0], e2[1]) && samePt(e1[1], e2[0]));
+    const edgesOf = (q) => [[q[0], q[1]], [q[1], q[2]], [q[2], q[3]], [q[3], q[0]]];
+
+    const clean = [];
     for (let i = 0; i < subpaths.length; i++) {
       const sp = subpaths[i];
-      if (!sp.closed || sp.pts.length < 3 || sp.pts.length > 5) continue;
-      // Find longest edge (the ribbon axis) and perpendicular width
-      let bestLen = 0, a = sp.pts[0], b = sp.pts[1];
-      for (let u = 0; u < sp.pts.length; u++) {
-        for (let v = u + 1; v < sp.pts.length; v++) {
-          const d = Math.hypot(sp.pts[v].x - sp.pts[u].x, sp.pts[v].y - sp.pts[u].y);
-          if (d > bestLen) { bestLen = d; a = sp.pts[u]; b = sp.pts[v]; }
+      if (!sp.closed || !sp.pts || sp.pts.length < 3 || sp.pts.length > 5) { clean.push(null); continue; }
+      let pts = sp.pts;
+      if (pts.length > 3 && dist(pts[0], pts[pts.length - 1]) < 1e-4) pts = pts.slice(0, -1);
+      clean.push(pts.length === 3 || pts.length === 4 ? pts : null);
+    }
+
+    const quads = [], fallback = [];
+    for (let i = 0; i < clean.length; i++) {
+      const a = clean[i];
+      if (!a) continue;
+      if (a.length === 4) { quads.push({ q: a, fromPair: false }); continue; }
+      const b = i + 1 < clean.length ? clean[i + 1] : null;
+      if (b && b.length === 3) {
+        const sharedA = [], unA = [];
+        for (let u = 0; u < 3; u++) {
+          let hit = -1;
+          for (let v = 0; v < 3; v++) if (samePt(a[u], b[v])) { hit = v; break; }
+          if (hit >= 0) sharedA.push({ p: a[u], bIdx: hit }); else unA.push(a[u]);
+        }
+        if (sharedA.length === 2 && unA.length === 1) {
+          const used = new Set(sharedA.map((s) => s.bIdx));
+          const unB = b.find((_, v) => !used.has(v));
+          if (unB) {
+            quads.push({ q: [unA[0], sharedA[0].p, unB, sharedA[1].p], fromPair: true });
+            i++;
+            continue;
+          }
+        }
+      }
+      fallback.push(a);
+    }
+
+    const out = [];
+    for (let qi = 0; qi < quads.length;) {
+      const chain = [quads[qi]], shared = [];
+      while (qi + chain.length < quads.length) {
+        const prevE = edgesOf(chain[chain.length - 1].q);
+        const nextE = edgesOf(quads[qi + chain.length].q);
+        let match = null;
+        for (let ei = 0; ei < 4 && !match; ei++) {
+          for (let ej = 0; ej < 4 && !match; ej++) {
+            if (sameEdge(prevE[ei], nextE[ej])) match = { prevIdx: ei, nextIdx: ej, edge: prevE[ei] };
+          }
+        }
+        if (!match) break;
+        if (shared.length > 0 && match.prevIdx !== (shared[shared.length - 1].nextIdx + 2) % 4) break;
+        shared.push(match);
+        chain.push(quads[qi + chain.length]);
+      }
+
+      if (chain.length >= 2) {
+        const e0 = edgesOf(chain[0].q), eLast = edgesOf(chain[chain.length - 1].q);
+        const caps = [e0[(shared[0].prevIdx + 2) % 4]];
+        for (let k = 0; k < shared.length; k++) caps.push(shared[k].edge);
+        caps.push(eLast[(shared[shared.length - 1].nextIdx + 2) % 4]);
+        const widths = caps.map((e) => dist(e[0], e[1]));
+        const maxW = Math.max(...widths);
+        const avgW = widths.reduce((s, w) => s + w, 0) / widths.length;
+        const pts = caps.map((e) => mid(e[0], e[1]));
+        let totalLen = 0;
+        for (let k = 1; k < pts.length; k++) totalLen += dist(pts[k - 1], pts[k]);
+        if (maxW > 1e-4 && maxW <= 6.0 && totalLen >= 0.25 && totalLen / Math.max(avgW, 1e-4) >= 2.0) {
+          out.push(pts);
+        }
+      } else {
+        const q = chain[0].q, e = edgesOf(q);
+        const lenA = (dist(e[0][0], e[0][1]) + dist(e[2][0], e[2][1])) * 0.5;
+        const lenB = (dist(e[1][0], e[1][1]) + dist(e[3][0], e[3][1])) * 0.5;
+        const capIdx = lenA <= lenB ? 0 : 1;
+        const c0 = e[capIdx], c1 = e[capIdx + 2];
+        const maxW = Math.max(dist(c0[0], c0[1]), dist(c1[0], c1[1]));
+        const p0 = mid(c0[0], c0[1]), p1 = mid(c1[0], c1[1]);
+        const L = dist(p0, p1);
+        const minRatio = chain[0].fromPair ? 2.0 : 4.0;
+        if (maxW > 1e-4 && maxW <= 6.0 && L >= 0.25 && L / maxW >= minRatio) {
+          out.push([p0, p1]);
+        }
+      }
+      qi += chain.length;
+    }
+
+    for (let i = 0; i < fallback.length; i++) {
+      const pts = fallback[i];
+      let bestLen = 0, a = pts[0], b = pts[1];
+      for (let u = 0; u < pts.length; u++) {
+        for (let v = u + 1; v < pts.length; v++) {
+          const d = dist(pts[u], pts[v]);
+          if (d > bestLen) { bestLen = d; a = pts[u]; b = pts[v]; }
         }
       }
       if (bestLen < 0.25) continue;
       const dx = (b.x - a.x) / bestLen, dy = (b.y - a.y) / bestLen;
       let maxPerp = 0;
-      for (let u = 0; u < sp.pts.length; u++) {
-        const px = sp.pts[u].x - a.x, py = sp.pts[u].y - a.y;
-        const perp = Math.abs(px * (-dy) + py * dx);
+      for (let u = 0; u < pts.length; u++) {
+        const perp = Math.abs((pts[u].x - a.x) * (-dy) + (pts[u].y - a.y) * dx);
         if (perp > maxPerp) maxPerp = perp;
       }
-      // Thin ribbon: length >= 4x width and width <= 6 PDF pts (thick line, NOT a building/hatch polygon!)
       if (maxPerp > 1e-4 && maxPerp <= 6.0 && bestLen / maxPerp >= 4.0) {
         out.push([{ x: a.x, y: a.y, z: 0 }, { x: b.x, y: b.y, z: 0 }]);
       }

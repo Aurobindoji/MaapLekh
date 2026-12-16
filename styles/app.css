@@ -63,8 +63,9 @@ td.note { white-space: normal; color: var(--muted); min-width: 160px; }
 .manual { margin-top: 8px; padding: 8px; border: 1px dashed var(--pick); border-radius: 6px; background: #fdf4ff; font-size: 13px; }
 .manual .btn { margin-top: 6px; }
 #mapWrap { flex: 1; position: relative; min-width: 0; }
-#map { width: 100%; height: 100%; display: block; background: #fff; cursor: grab; }
+#map { width: 100%; height: 100%; display: block; background: #fff; cursor: default; }
 #map.pick { cursor: crosshair; }
+#map.dragging { cursor: grabbing; }
 .maptools { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; align-items: center; background: #fffe; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
 .maptools button { font-size: 16px; border: 1px solid #cbd5e1; background: #fff; border-radius: 5px; cursor: pointer; width: 30px; height: 28px; }
 .maptools .check { margin: 0; }
@@ -161,3 +162,8 @@ html[data-theme="dark"] .pip { background: #0b1220; border-color: #334155; }
 html[data-theme="dark"] .editcard { border-color: #334155; }
 .pip.size1 { width: min(620px, 55%); } .pip.size1 #pipCanvas { height: 420px; }
 .pip.size2 { width: min(880px, 70%); } .pip.size2 #pipCanvas { height: 600px; }
+.ctxmenu { position: absolute; z-index: 20; min-width: 210px; background: #fff; border: 1px solid #94a3b8; border-radius: 8px; box-shadow: 0 8px 24px #0004; padding: 8px 10px; }
+.ctxmenu .ctxtitle { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.ctxmenu .row { margin: 4px 0 0; }
+.ctxmenu input { flex: 1; min-width: 0; font-size: 13px; }
+html[data-theme="dark"] .ctxmenu { background: #111827; border-color: #475569; color: var(--text); }

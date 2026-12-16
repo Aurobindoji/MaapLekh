@@ -177,10 +177,29 @@
     };
     const texts = collectLabelTexts(parsed, scale, known);
 
+    // Real junctions: T/cross/end nodes (deg != 2) or nodes with an explicit drawing marker (PDF circle / block point)
+    const circleNodes = new Set();
+    {
+      const rawPts = (parsed && parsed.raw && parsed.raw.points) || [];
+      if (rawPts.length) {
+        const cTol = Math.max(1.5, o.jnTol);
+        for (const n of g.nodes.values()) {
+          for (const p of rawPts) {
+            if (Math.abs(p.x * scale - n.x) <= cTol && Math.abs(p.y * scale - n.y) <= cTol && Math.hypot(p.x * scale - n.x, p.y * scale - n.y) <= cTol) {
+              circleNodes.add(n.id);
+              break;
+            }
+          }
+        }
+      }
+    }
+    const isRealJnNode = (nid) => (g.adj.get(nid) || []).length !== 2 || circleNodes.has(nid);
+
     // Label search radius: 3 x the usual gap between a junction label and its junction (drawing units -> m)
     if (!(o.textRadius > 0)) {
       const ds = [];
-      const nodesArr = [...g.nodes.values()];
+      const allNodes = [...g.nodes.values()], realNodes = allNodes.filter((n) => isRealJnNode(n.id));
+      const nodesArr = realNodes.length >= 5 ? realNodes : allNodes;
       for (const t of texts.jn.slice(0, 600)) {
         let bd = Infinity;
         for (const n of nodesArr) { const d = Math.hypot(n.x - t.x, n.y - t.y); if (d < bd) bd = d; }
@@ -197,7 +216,7 @@
       texts.jn.forEach((t, i) => {
         for (const n of g.nodes.values()) {
           const d = Math.hypot(n.x - t.x, n.y - t.y);
-          if (d <= o.textRadius) pairs.push({ a: i, b: n.id, d });
+          if (d <= o.textRadius) pairs.push({ a: i, b: n.id, d: d + (isRealJnNode(n.id) ? 0 : o.textRadius), rawD: d });
         }
       });
       // a label written twice (two texts) must not take two nodes: keep its nearest pairing only
@@ -208,7 +227,7 @@
         if (prevP && prevP.b !== p.b) {
           const n1 = g.nodes.get(prevP.b), n2 = g.nodes.get(p.b);
           issue('warn', 'dup_jn_label', `Junction ${lab} drawing में दो जगह लिखा है — पास वाला लिया`, { jn: lab, x: n2.x, y: n2.y });
-          if (p.d >= prevP.d) continue;
+          if (p.rawD >= prevP.rawD) continue;
           nodeLabel.delete(prevP.b);
           void n1;
         }
@@ -337,7 +356,8 @@
                 const farN = sg.a === nid ? sg.b : sg.a;
                 if (lab) {
                   const t = jnText.get(lab), fn = g.nodes.get(farN);
-                  if (nodeLabel.has(farN) || Math.hypot(fn.x - t.x, fn.y - t.y) > o.textRadius) continue;
+                  const maxR = isRealJnNode(farN) ? o.textRadius * 1.15 : o.textRadius;
+                  if (nodeLabel.has(farN) || Math.hypot(fn.x - t.x, fn.y - t.y) > maxR) continue;
                 }
                 const err = Math.abs(len + sg.len - c.L);
                 if (err < Math.abs(len - c.L) - 1e-9 && (!best || err < best.err)) best = { end, sg, err, lab, farN };

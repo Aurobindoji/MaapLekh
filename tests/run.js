@@ -81,6 +81,20 @@ test('tables: xlsx (Excel-saved, shared strings, title rows, two sheets)', async
   assert.deepStrictEqual(got[1].items[2], { no: 'J-3', x: 100, y: 80, gl: 81, row: 4 });
 });
 
+test('tables: exportBaseXlsx produces round-trip Pipe Table and Junction Table', async () => {
+  const { parsed, network } = load();
+  const { pipes, junctions } = await tables();
+  const base = Linker.buildBase({ parsed, network, pipes, junctions });
+  Linker.setChecked(base, 'line', 'P-1', true);
+  const bytes = Tables.exportBaseXlsx(base);
+  const got = await Tables.readTableFile('base.xlsx', bytes);
+  assert.deepStrictEqual(got.map((g) => [g.sheet, g.kind, g.items.length]), [['Pipe Table', 'pipe', 6], ['Junction Table', 'junction', 7]]);
+  assert.strictEqual(got[0].items[0].no, 'P-1');
+  assert.strictEqual(got[0].items[0].length, 100);
+  const j3 = got[1].items.find((j) => j.no === 'J-3');
+  assert.deepStrictEqual([j3.x, j3.y, j3.gl], [100, 80, 81]);
+});
+
 // ---------- linking ----------
 test('drawing only: lines from labels, oriented, T split and two-piece pipe', () => {
   const { parsed, network } = load();
@@ -206,6 +220,20 @@ test('vector PDF: texts read right (CMap fix), lines linked, scale hint from the
   near(m.get('P-2').geomLen, 113.14, 0.6);
 });
 
+test('vector PDF: wide-polyline ribbon triangle strip extracts continuous centerline without bend gaps', () => {
+  const PdfCore = require('../vendor/waterlite/src/io/pdf_core.js');
+  const tri = (a, b, c) => ({ closed: true, pts: [{ x: a[0], y: a[1], z: 0 }, { x: b[0], y: b[1], z: 0 }, { x: c[0], y: c[1], z: 0 }] });
+  const A = [[0, -0.5], [20, -0.5], [22.5, -0.5], [22, 15]], B = [[0, 0.5], [20, 0.5], [22.5, 0.5], [23, 15]];
+  const strip = [tri(A[0], B[0], A[1]), tri(B[0], A[1], B[1]), tri(A[1], B[1], A[2]), tri(B[1], A[2], B[2]), tri(A[2], B[2], A[3]), tri(B[2], A[3], B[3])];
+  const r1 = PdfCore.tryExtractRibbonCenterline(strip);
+  assert.strictEqual(r1.length, 1);
+  assert.deepStrictEqual(r1[0].map((p) => [p.x, p.y]), [[0, 0], [20, 0], [22.5, 0], [22.5, 15]]);
+  const r2 = PdfCore.tryExtractRibbonCenterline([tri([0, -0.5], [0, 0.5], [10, -0.5]), tri([0, 0.5], [10, -0.5], [10, 0.5])]);
+  assert.strictEqual(r2.length, 1);
+  assert.deepStrictEqual(r2[0].map((p) => [p.x, p.y]), [[0, 0], [10, 0]]);
+  assert.strictEqual(PdfCore.tryExtractRibbonCenterline([tri([0, 0], [0, 20], [20, 0]), tri([0, 20], [20, 0], [20, 20])]), null);
+});
+
 test('drawing only: written L- / D- texts become design length and dia; a stub mid-pipe does not cut the line', () => {
   const { makeDxf } = require('./make_dxf.js');
   const dxf = makeDxf({
@@ -247,8 +275,29 @@ test('short pipe: a junction label nearer a break mid-pipe moves to the true end
   assert.deepStrictEqual([m.get('P-1').from, m.get('P-1').to].sort(), ['J-1', 'J-2']);
   const j2 = base.junctions.find((j) => j.no === 'J-2');
   assert.deepStrictEqual([j2.x, j2.y], [8, 0]);
-  assert.ok(base.issues.some((i) => i.code === 'jn_moved'));
   assert.ok(base.lines.every((l) => l.status === 'ok'), JSON.stringify(base.lines.map((l) => [l.no, l.status, l.notes])));
+});
+
+test('junction labels prefer real joints (deg != 2 / circle marker) over mid-pipe bends', () => {
+  const { makeDxf } = require('./make_dxf.js');
+  const dxf = makeDxf({
+    polylines: [
+      { pts: [[0, 0], [10, 0]] }, { pts: [[10, 0], [30, 0]] }, // break at (10,0), deg=2
+      { pts: [[30, 0], [30, 25]] }, { pts: [[30, 0], [60, 0]] } // real T-joint at (30,0), deg=3
+    ],
+    texts: [
+      { text: 'J-1', x: 0.5, y: 1.5 }, { text: 'J-2', x: 14, y: 3 }, // closer to (10,0) break (5m) than T-joint (16.3m), still within textRadius
+      { text: 'J-3', x: 31, y: 26 }, { text: 'J-4', x: 61, y: 1.5 },
+      { text: 'P-1', x: 15, y: -2 }, { text: 'L-30m', x: 15, y: -4 },
+      { text: 'P-2', x: 32, y: 12 }, { text: 'P-3', x: 45, y: -2 }
+    ]
+  });
+  const parsed = Dxf.parseDXF(dxf);
+  const network = Dxf.buildNetworkFromDXF(parsed, {});
+  const base = Linker.buildBase({ parsed, network, opts: { textRadius: 20 } });
+  const j2 = base.junctions.find((j) => j.no === 'J-2');
+  assert.deepStrictEqual([j2.x, j2.y], [30, 0]);
+  assert.strictEqual(byNo(base).get('P-1').status, 'ok');
 });
 
 test('pin: SHA-256 equals Node crypto; PIN salted, checked, only 4 digits; wait grows after 3 wrong tries', () => {

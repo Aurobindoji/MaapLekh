@@ -261,5 +261,35 @@
     return out;
   }
 
-  return { normLabel, num, parseDelimited, readXlsx, detect, toPipes, toJunctions, readTableFile };
+  // Export finalized base pipe & junction tables to a 2-sheet .xlsx workbook (round-trip readable by readTableFile).
+  function exportBaseXlsx(base, tr) {
+    const t = typeof tr === 'function' ? tr : (s) => s;
+    const safe = (v) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v ?? '');
+    const r2 = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '' : +v.toFixed(2));
+    const pHead = { cells: ['Label', 'Start Node', 'Stop Node', 'Length (m)', 'Drawing Length (m)', 'Diameter (mm)', 'Material', 'Status', 'Checked', 'Matched By', 'Notes'], style: 1 };
+    const pRows = [pHead].concat((base.lines || []).map((l) => [
+      l.no, l.from || '', l.to || '',
+      r2(l.designLen !== null && l.designLen !== undefined ? l.designLen : l.geomLen),
+      r2(l.geomLen), l.dia ?? '', l.material || '', l.status || '',
+      l.checked ? 'Yes' : '', t(l.match || ''), t((l.notes || []).join('; '))
+    ].map(safe)));
+    const jHead = { cells: ['Label', 'X (m)', 'Y (m)', 'Elevation (m)', 'Source', 'Checked', 'Status', 'Notes'], style: 1 };
+    const jRows = [jHead].concat((base.junctions || []).map((j) => {
+      const st = !j.found ? 'error' : (j.mid || j.suspect ? 'warn' : 'ok');
+      const note = j.mid
+        ? t('Line ' + j.midLine + ' के बीच में — जोड़ पर नहीं')
+        : j.suspect
+          ? t('शायद pipe के बीच में (' + (j.suspectWith || []).join(' और ') + ' यहाँ मिलती हैं)')
+          : j.loose
+            ? t('किसी line के सिरे पर नहीं')
+            : '';
+      return [j.no, r2(j.x), r2(j.y), r2(j.gl), t(j.source || ''), j.checked ? 'Yes' : '', st, note].map(safe);
+    }));
+    return Xlsx.buildWorkbook([
+      { name: 'Pipe Table', colWidths: [14, 14, 14, 14, 18, 15, 12, 10, 10, 12, 36], rows: pRows },
+      { name: 'Junction Table', colWidths: [14, 14, 14, 15, 12, 10, 10, 36], rows: jRows }
+    ]);
+  }
+
+  return { normLabel, num, parseDelimited, readXlsx, detect, toPipes, toJunctions, readTableFile, exportBaseXlsx };
 });

@@ -235,9 +235,11 @@
             for (let i = 0; i < ribbons.length; i++) {
               const rPts = ribbons[i];
               // Deduplicate paired triangles that share the same diagonal!
+              // [MaapLekh fix] key uses both ends + point count so multi-segment ribbon polylines never collide
+              const pEnd = rPts[rPts.length - 1];
               const k1 = `${Math.round(rPts[0].x * 2)},${Math.round(rPts[0].y * 2)}`;
-              const k2 = `${Math.round(rPts[1].x * 2)},${Math.round(rPts[1].y * 2)}`;
-              const key = layer + '|' + (k1 < k2 ? `${k1}_${k2}` : `${k2}_${k1}`);
+              const k2 = `${Math.round(pEnd.x * 2)},${Math.round(pEnd.y * 2)}`;
+              const key = layer + '|' + rPts.length + '|' + (k1 < k2 ? `${k1}_${k2}` : `${k2}_${k1}`);
               if (!ribbonSeen.has(key)) {
                 ribbonSeen.add(key);
                 lines.push({ layer, color: aci, rgbHex, rgb: [rgb[0], rgb[1], rgb[2]], lw: Math.max(1, lwBucket), isRibbon: true, pts: rPts });
