@@ -6,7 +6,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const f2 = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '' : v.toFixed(2));
 
-  const hooks = { draw: [], click: null, serialize: null, open: null, baseChanged: [] };
+  const hooks = { selChanged: null, draw: [], after: [], click: null, baseClick: null, selectJunction: null, serialize: null, open: null, baseChanged: [] };
   const S = {
     fileName: '', isPdf: false, pdfBytes: null, parsed: null, network: null, unitScale: 1,
     pipes: null, junctions: null, tableSrc: {}, base: null,
@@ -61,11 +61,54 @@
   }
   const stem = () => (S.fileName || 'project').replace(/\.[^.]+$/, '');
 
+  // ---------------- the original PDF page, for the preview (pdf.js) ----------------
+  async function loadPdfPage(bytes, pageIndex) {
+    S.pdfPage = null; S.pdfImg = null;
+    if (!bytes || !window.pdfjsLib) return;
+    try {
+      if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
+      const doc = await window.pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise;
+      S.pdfPage = await doc.getPage((pageIndex || 0) + 1);
+      renderWholePage(S.pdfPage);
+    } catch (e) { console.warn('pdf.js', e); S.pdfPage = null; }
+  }
+  // The whole page once, large (long side ~7000 px), kept as an image: the preview only cuts from it, so panning
+  // never shows anything loading. Done in the background right after the drawing opens.
+  async function renderWholePage(page) {
+    S.pdfImg = null; S.pdfImgBusy = true; draw();
+    try {
+      const v1 = page.getViewport({ scale: 1 });
+      const scale = Math.min(7000 / Math.max(v1.width, v1.height), 8);
+      const vp = page.getViewport({ scale });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const cc = c.getContext('2d');
+      cc.fillStyle = '#ffffff'; cc.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: cc, viewport: vp }).promise;
+      const img = window.createImageBitmap ? await createImageBitmap(c) : c;
+      if (S.pdfPage === page) S.pdfImg = { img, vp, scale };
+    } catch (e) { console.warn('pdf page image', e); }
+    S.pdfImgBusy = false; draw();
+  }
+
   // ---------------- 1. drawing ----------------
   $('drawingFile').addEventListener('change', async (ev) => {
     const file = ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
+    const attachOnly = S.base && !S.parsed && confirm('खुले project में यह drawing सिर्फ़ "मूल drawing" (preview और पृष्ठभूमि) के लिए जोड़ें? Base और MB entries नहीं बदलेंगी।\n(रद्द = नई drawing से नया base)');
+    if (attachOnly) {
+      await busy(async () => {
+        const isPdf = /\.pdf$/i.test(file.name);
+        const bytes = isPdf ? new Uint8Array(await file.arrayBuffer()) : null;
+        S.parsed = isPdf ? await WL.PdfParser.parsePDF(bytes, { pageIndex: 0 }) : WL.DxfParser.parseDXF(await file.text());
+        S.pdfBytes = bytes; S.pdfPage = null; S.pdfImg = null;
+        makeLayers(); draw();
+        if (isPdf) loadPdfPage(bytes, 0);
+        toast(`मूल drawing जुड़ी: ${file.name}`);
+      });
+      return;
+    }
     await busy(async () => {
       S.fileName = file.name;
       S.isPdf = /\.pdf$/i.test(file.name);
@@ -78,7 +121,9 @@
         for (let i = 0; i < n; i++) sel.insertAdjacentHTML('beforeend', `<option value="${i}">${i + 1}</option>`);
         $('pdfPageRow').hidden = n <= 1;
         S.parsed = await WL.PdfParser.parsePDF(S.pdfBytes, { pageIndex: 0 });
+        loadPdfPage(S.pdfBytes, 0);
       } else {
+        S.pdfBytes = null; S.pdfPage = null; S.pdfImg = null;
         S.parsed = WL.DxfParser.parseDXF(await file.text());
       }
       afterParse();
@@ -86,6 +131,7 @@
   });
   $('pdfPage').addEventListener('change', () => busy(async () => {
     S.parsed = await WL.PdfParser.parsePDF(S.pdfBytes, { pageIndex: Number($('pdfPage').value) });
+    loadPdfPage(S.pdfBytes, Number($('pdfPage').value));
     afterParse();
   }));
 
@@ -116,15 +162,34 @@
     $('netInfo').textContent = guessNote;
     $('layerBox').hidden = false;
     $('runLink').disabled = true;
-    renderAll();
+    S.network = null; S.base = null; S.layersStale = false; S.hoverLayer = null;
+    makeLayers();
+    fitView(); renderAll();
   }
+  // Live: ticking a layer redraws at once; pointing at a row lights that layer up on the map
+  $('layerList').addEventListener('change', () => {
+    if (S.network) {
+      S.layersStale = true;
+      $('runLink').disabled = true;
+      $('netInfo').textContent = 'Pipe layers बदलीं — नक्शे पर नई पसंद दिख रही है; "Network बनाएं" फिर दबाएँ।';
+    }
+    draw();
+  });
+  $('layerList').addEventListener('mouseover', (ev) => {
+    const lab = ev.target.closest('label'); if (!lab) return;
+    const name = lab.querySelector('input').dataset.layer;
+    if (S.hoverLayer !== name) { S.hoverLayer = name; draw(); }
+  });
+  $('layerList').addEventListener('mouseleave', () => { if (S.hoverLayer) { S.hoverLayer = null; draw(); } });
+  $('unitScale').addEventListener('change', () => { if (S.parsed) { S.unitScale = Number($('unitScale').value) || 1; makeLayers(); fitView(); } });
 
   $('buildNet').addEventListener('click', () => busy(async () => {
     const pipeLayers = [...document.querySelectorAll('#layerList input:checked')].map((c) => c.dataset.layer);
     if (!pipeLayers.length) { toast('कम से कम एक pipe layer चुनें', true); return; }
     S.unitScale = Number($('unitScale').value) || 1;
+    if (!S.layers || S.layersScale !== S.unitScale) makeLayers();
     S.network = WL.DxfParser.buildNetworkFromDXF(S.parsed, { pipeLayers, unitScale: S.unitScale });
-    makeBackground(pipeLayers);
+    S.layersStale = false;
     setDirty(true);
     if (!S.network || !S.network.ok) { toast('Network नहीं बन सका', true); S.network = null; return; }
     const L = S.network.links.reduce((s, l) => s + ML.Geom.length(l.pts), 0);
@@ -171,6 +236,7 @@
   // ---------------- 3. linking ----------------
   $('runLink').addEventListener('click', () => busy(async () => {
     if (S.base && S.base.locked) { toast('Base lock है — पहले lock हटाएँ', true); return; }
+    if (S.base && S.base.edited && !confirm('फिर से जोड़ने पर हाथ के सुधार और "जाँची" निशान मिट जाएँगे। फिर भी जोड़ें?')) return;
     setDirty(true);
     S.base = ML.Linker.buildBase({
       parsed: S.parsed, network: S.network, unitScale: S.unitScale, pipes: S.pipes, junctions: S.junctions,
@@ -186,7 +252,7 @@
     const b = S.base;
     if (!b) { $('stats').innerHTML = ''; return; }
     const st = b.stats;
-    const by = Object.entries(st.byMatch).map(([k, v]) => `${({ label: 'label से', junctions: 'junctions से', drawing: 'drawing से', auto: 'अस्थायी', manual: 'हाथ से', none: 'नहीं' })[k] || k}: ${v}`).join(' · ');
+    const by = Object.entries(st.byMatch).map(([k, v]) => `${({ label: 'label से', junctions: 'junctions से', drawing: 'drawing से', auto: 'अस्थायी', manual: 'हाथ से', drawn: 'हाथ से खींची', none: 'नहीं' })[k] || k}: ${v}`).join(' · ');
     $('stats').innerHTML =
       `<span class="chip">${st.mode === 'table' ? 'Table के अनुसार' : 'केवल drawing'}</span>` +
       `<span class="chip ok">ठीक ${st.ok}</span><span class="chip warn">चेतावनी ${st.warn}</span><span class="chip err">नहीं जुड़ी ${st.error}</span>` +
@@ -214,7 +280,7 @@
   $('search').addEventListener('input', renderTables);
   $('statusFilter').addEventListener('change', renderTables);
 
-  const MATCH_HI = { label: 'label', junctions: 'junctions', drawing: 'drawing', auto: 'अस्थायी', manual: 'हाथ से', none: '—' };
+  const MATCH_HI = { label: 'label', junctions: 'junctions', drawing: 'drawing', auto: 'अस्थायी', manual: 'हाथ से', drawn: 'हाथ से खींची', none: '—' };
   function renderTables() {
     const b = S.base;
     $('resultBox').hidden = !b; $('saveBox').hidden = !b;
@@ -223,19 +289,22 @@
     const qs = ($('search').value || '').trim().toUpperCase();
     const sf = $('statusFilter').value;
     const hit = (s) => !qs || String(s || '').toUpperCase().includes(qs) || (q && String(s || '').toUpperCase() === q);
-    const rows = b.lines.filter((l) => (!sf || l.status === sf) && (hit(l.no) || hit(l.from) || hit(l.to)));
-    $('tabLines').innerHTML = `<table><thead><tr><th></th><th>Line</th><th>From</th><th>To</th><th>Dia</th><th>Table m</th><th>Drawing m</th><th>%</th><th>जुड़ाव</th><th>टिप्पणी</th></tr></thead><tbody>` +
-      rows.slice(0, 3000).map((l) => `<tr data-line="${esc(l.no)}" class="${l.no === S.sel ? 'sel' : ''}"><td><span class="dot ${l.status}"></span></td><td>${esc(l.no)}</td><td>${esc(l.from)}</td><td>${esc(l.to)}</td><td class="num">${esc(l.dia ?? '')}</td><td class="num">${f2(l.designLen)}</td><td class="num">${f2(l.geomLen)}</td><td class="num">${l.lenDiffPct !== undefined ? l.lenDiffPct.toFixed(1) : ''}</td><td>${esc(MATCH_HI[l.match] || l.match)}</td><td class="note">${esc(l.notes.join('; '))}</td></tr>`).join('') +
+    const pass = (x) => !sf || (sf === 'unchecked' ? !x.checked : sf === 'checked' ? !!x.checked : x.status === sf);
+    const rows = b.lines.filter((l) => pass(l) && (hit(l.no) || hit(l.from) || hit(l.to)));
+    $('tabLines').innerHTML = `<table><thead><tr><th></th><th title="जाँची गई">✔</th><th>Line</th><th>From</th><th>To</th><th>Dia</th><th>Table m</th><th>Drawing m</th><th>%</th><th>जुड़ाव</th><th>टिप्पणी</th></tr></thead><tbody>` +
+      rows.slice(0, 3000).map((l) => `<tr data-line="${esc(l.no)}" class="${l.no === S.sel ? 'sel' : ''}"><td><span class="dot ${l.status}"></span></td><td class="ck">${l.checked ? '✔' : ''}</td><td>${esc(l.no)}</td><td>${esc(l.from)}</td><td>${esc(l.to)}</td><td class="num">${esc(l.dia ?? '')}</td><td class="num">${f2(l.designLen)}</td><td class="num">${f2(l.geomLen)}</td><td class="num">${l.lenDiffPct !== undefined ? l.lenDiffPct.toFixed(1) : ''}</td><td>${esc(MATCH_HI[l.match] || l.match)}</td><td class="note">${esc(l.notes.join('; '))}</td></tr>`).join('') +
       `</tbody></table>` + (rows.length > 3000 ? `<div class="muted">पहली 3000 दिखाई गईं — खोज से छाँटें</div>` : '');
-    const iss = b.issues.filter((i) => (!sf || i.level === sf) && (!qs || hit(i.line) || hit(i.jn) || i.msg.toUpperCase().includes(qs)));
+    const iss = b.issues.filter((i) => (!sf || sf === 'checked' || sf === 'unchecked' || i.level === sf) && (!qs || hit(i.line) || hit(i.jn) || i.msg.toUpperCase().includes(qs)));
     const order = { error: 0, warn: 1, info: 2 };
     iss.sort((a, c) => order[a.level] - order[c.level]);
     $('issueCount').textContent = `(${b.issues.length})`;
     $('tabIssues').innerHTML = iss.length ? `<table><tbody>` + iss.map((i, k) => `<tr data-issue="${k}" data-line="${esc(i.line || '')}"><td><span class="dot ${i.level}"></span></td><td class="note" style="color:inherit">${esc(i.msg)}</td></tr>`).join('') + `</tbody></table>` : '<div class="muted" style="padding:8px">कोई समस्या नहीं</div>';
     $('tabIssues')._list = iss;
-    const js = b.junctions.filter((j) => hit(j.no));
-    $('tabJns').innerHTML = `<table><thead><tr><th></th><th>Junction</th><th>X</th><th>Y</th><th>GL</th><th>कहाँ से</th></tr></thead><tbody>` +
-      js.slice(0, 3000).map((j) => `<tr data-jn="${esc(j.no)}"><td><span class="dot ${j.found ? 'ok' : 'error'}"></span></td><td>${esc(j.no)}</td><td class="num">${f2(j.x)}</td><td class="num">${f2(j.y)}</td><td class="num">${f2(j.gl)}</td><td>${esc(j.source)}</td></tr>`).join('') + `</tbody></table>`;
+    const jst = (j) => (!j.found ? 'error' : j.mid || j.suspect ? 'warn' : 'ok');
+    const jnNote = (j) => (j.mid ? 'Line ' + j.midLine + ' के बीच में — जोड़ पर नहीं' : j.suspect ? 'शायद pipe के बीच में (' + j.suspectWith.join(' और ') + ' यहाँ मिलती हैं)' : j.loose ? 'किसी line के सिरे पर नहीं' : '');
+    const js = b.junctions.filter((j) => (!sf || (sf === 'unchecked' ? !j.checked : sf === 'checked' ? !!j.checked : jst(j) === sf)) && hit(j.no));
+    $('tabJns').innerHTML = `<table><thead><tr><th></th><th title="जाँची गई">✔</th><th>Junction</th><th>X</th><th>Y</th><th>GL</th><th>कहाँ से</th><th>टिप्पणी</th></tr></thead><tbody>` +
+      js.slice(0, 3000).map((j) => `<tr data-jn="${esc(j.no)}" class="${j.no === S.selJn ? 'sel' : ''}"><td><span class="dot ${jst(j)}"></span></td><td class="ck">${j.checked ? '✔' : ''}</td><td>${esc(j.no)}</td><td class="num">${f2(j.x)}</td><td class="num">${f2(j.y)}</td><td class="num">${f2(j.gl)}</td><td>${esc(j.source)}</td><td class="note">${esc(jnNote(j))}</td></tr>`).join('') + `</tbody></table>`;
   }
   $('tabLines').addEventListener('click', (ev) => { const tr = ev.target.closest('tr[data-line]'); if (tr) selectLine(tr.dataset.line, true); });
   $('tabIssues').addEventListener('click', (ev) => {
@@ -247,11 +316,13 @@
   $('tabJns').addEventListener('click', (ev) => {
     const tr = ev.target.closest('tr[data-jn]'); if (!tr) return;
     const j = S.base.junctions.find((x) => x.no === tr.dataset.jn);
+    if (hooks.selectJunction) hooks.selectJunction(j ? j.no : null);
     if (j && j.x !== null) zoomTo(j.x, j.y, 60);
   });
 
   function selectLine(no, zoom) {
-    S.sel = no;
+    S.sel = no; S.selJn = null;
+    if (hooks.selChanged) setTimeout(hooks.selChanged, 0);
     const l = S.base.lines.find((x) => x.no === no);
     if (zoom && l && l.pts && l.pts.length) {
       const xs = l.pts.map((p) => p.x), ys = l.pts.map((p) => p.y);
@@ -268,18 +339,20 @@
     box.hidden = !l || b.locked;
     if (!l) return;
     $('manualText').innerHTML = `<b>${esc(l.no)}</b> (${esc(l.from)} → ${esc(l.to)}${l.designLen ? ', ' + f2(l.designLen) + ' m' : ''}) — ` +
-      (S.pick ? `नक्शे पर इस line के हिस्सों पर click करें (${S.picked.size} चुने), फिर "यह जोड़ें"।` : (l.pts ? 'गलत जुड़ी हो तो drawing पर हाथ से चुनें।' : 'drawing से नहीं जुड़ी — हाथ से चुनें।'));
+      (S.pick ? `नक्शे पर इस line के हिस्सों पर click करें (${S.picked.size} चुने), फिर "यह जोड़ें"।` +
+        ` Junction पर click = सिरा (पहला From, दूसरा To): ${S.pickJns.length ? S.pickJns.join(' → ') : 'नहीं चुना'}। टुकड़ों के बीच की खाली जगह सीधी जुड़ती है। Esc = रद्द।`
+        : (l.pts ? 'गलत जुड़ी हो तो drawing पर हाथ से चुनें।' : 'drawing से नहीं जुड़ी — हाथ से चुनें।'));
     $('pickStart').hidden = S.pick; $('pickApply').hidden = !S.pick; $('pickCancel').hidden = !S.pick;
   }
   $('pickStart').addEventListener('click', () => {
     const l = S.base.lines.find((x) => x.no === S.sel);
-    S.pick = true; S.picked = new Set(l && l.linkIds ? l.linkIds : []);
+    S.pick = true; S.picked = new Set(l && l.linkIds ? l.linkIds : []); S.pickJns = [];
     $('map').classList.add('pick'); renderManual(); draw();
   });
   $('pickCancel').addEventListener('click', endPick);
-  function endPick() { S.pick = false; S.picked = new Set(); $('map').classList.remove('pick'); renderManual(); draw(); }
+  function endPick() { S.pick = false; S.picked = new Set(); S.pickJns = []; $('map').classList.remove('pick'); renderManual(); draw(); }
   $('pickApply').addEventListener('click', () => {
-    const r = ML.Linker.manualLink(S.base, S.network, S.sel, [...S.picked]);
+    const r = ML.Linker.manualLink(S.base, S.network, S.sel, [...S.picked], { fromJn: S.pickJns[0], toJn: S.pickJns[1] });
     if (!r.ok) { toast(r.msg, true); return; }
     endPick(); renderStats(); renderTables(); draw();
     toast(`${S.sel} हाथ से जोड़ी गई`);
@@ -327,7 +400,7 @@
       if (!doc || doc.app !== 'MaapLekh' || (doc.kind !== 'base' && doc.kind !== 'project') || !doc.base || !doc.network) throw new Error('यह MaapLekh की base / project file नहीं');
       S.fileName = doc.drawing && doc.drawing.name || f.name;
       S.network = doc.network; S.base = doc.base; S.unitScale = doc.drawing.unitScale || 1;
-      S.parsed = null; S.sel = null; S.bg = null;
+      S.parsed = null; S.sel = null; S.layers = null; S.bgTexts = null;
       S.tableSrc = {}; if (doc.tables.pipe) S.tableSrc.pipe = doc.tables.pipe; if (doc.tables.junction) S.tableSrc.junction = doc.tables.junction;
       $('drawingInfo').innerHTML = `<b>${esc(S.fileName)}</b> — सहेजी base से खोली (${esc(doc.saved || '')})`;
       $('layerBox').hidden = true; showTables();
@@ -338,6 +411,33 @@
       setDirty(false);
     });
   });
+
+  // ---------------- theme (light / dark) ----------------
+  const dark = () => document.documentElement.dataset.theme === 'dark';
+  const PAL = () => dark()
+    ? { msg: '#64748b', free: '#475569', jn: '#e5e7eb', jnText: '#e5e7eb', labelBg: '#0b1220d0', faint: '#1f2937', text: '#64748b', boxBg: '#111827e8', boxText: '#cbd5e1', lineOk: '#60a5fa', lineWarn: '#fbbf24', mbLine: '#64748b', okText: '#93c5fd', warnText: '#fbbf24', mbText: '#cbd5e1' }
+    : { msg: '#94a3b8', free: '#cbd5e1', jn: '#0f172a', jnText: '#0f172a', labelBg: '#ffffffd0', faint: '#e2e8f0', text: '#94a3b8', boxBg: '#ffffffe8', boxText: '#334155', lineOk: '#2563eb', lineWarn: '#f59e0b', mbLine: '#94a3b8', okText: '#1d4ed8', warnText: '#b45309', mbText: '#334155' };
+  // a layer colour that stays visible on the theme's background
+  function visibleOn(hex) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || '');
+    const lum = m ? 0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16) : 128;
+    if (dark() && lum < 80) return '#cbd5e1';
+    if (!dark() && lum > 215) return '#64748b';
+    return hex;
+  }
+  function setTheme(t) {
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem('maaplekh.theme', t); } catch (_) { /* no storage */ }
+    const b = document.getElementById('themeBtn'); if (b) b.textContent = t === 'dark' ? '☀' : '☾';
+    if (typeof draw === 'function') draw();
+  }
+  {
+    let t = null;
+    try { t = localStorage.getItem('maaplekh.theme'); } catch (_) { /* no storage */ }
+    if (t !== 'dark' && t !== 'light') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.dataset.theme = t;
+    const b = document.getElementById('themeBtn'); if (b) { b.textContent = t === 'dark' ? '☀' : '☾'; b.addEventListener('click', () => setTheme(dark() ? 'light' : 'dark')); }
+  }
 
   // ---------------- map ----------------
   const cv = $('map'), ctx = cv.getContext('2d');
@@ -361,42 +461,49 @@
     draw();
   }
   function fitView() {
-    if (!S.network || !S.network.nodes.length) return;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const n of S.network.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+    if (S.network && S.network.nodes.length) {
+      for (const n of S.network.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+    } else if (S.layers && S.layers.size) {
+      for (const L of S.layers.values()) { x0 = Math.min(x0, L.x0); y0 = Math.min(y0, L.y0); x1 = Math.max(x1, L.x1); y1 = Math.max(y1, L.y1); }
+    } else return;
     fitBox(x0, y0, x1, y1, 0.05);
   }
   function zoomTo(x, y, halfW) { fitBox(x - halfW, y - halfW, x + halfW, y + halfW, 0); }
   $('fit').addEventListener('click', fitView);
   $('showLabels').addEventListener('change', draw);
+  $('bgOn').addEventListener('change', draw);
 
   function path(pts) {
     ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y))));
   }
-  function draw() {
+  function draw() { drawMain(); for (const f of hooks.after) f(); }
+  function drawMain() {
     const w = W(), h = H();
     ctx.clearRect(0, 0, w, h);
-    if (!S.network) {
-      ctx.fillStyle = '#94a3b8'; ctx.font = '15px "Segoe UI", "Nirmala UI", sans-serif'; ctx.textAlign = 'center';
+    if (!S.network && !S.layers) {
+      ctx.fillStyle = PAL().msg; ctx.font = '15px "Segoe UI", "Nirmala UI", sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(ML.I18n.t('बाईं ओर से drawing खोलें, या पहले सहेजी Base'), w / 2, h / 2);
       return;
     }
+    // before "Network बनाएं", or after the layer choice changed: the drawing by layers (live preview)
+    if (!S.network || S.layersStale) { drawLayers(w, h, true); drawTexts(w, h); return; }
     const b = S.base;
     const lineOfLink = new Map();
     if (b) for (const l of b.lines) for (const id of l.linkIds || []) lineOfLink.set(id, l);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     // the drawing's other lines and its own texts, faint (only while the drawing is open in this session)
-    drawBackground(w, h);
+    drawLayers(w, h, false); drawTexts(w, h);
     // drawing links not in any line
-    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.4;
+    ctx.strokeStyle = PAL().free; ctx.lineWidth = 1.4;
     for (const l of S.network.links) { if (lineOfLink.has(l.id)) continue; path(l.pts); ctx.stroke(); }
     // base lines
     if (b) {
       const mbMode = S.mode === 'mb';
       for (const l of b.lines) {
         if (!l.pts || !l.pts.length) continue;
-        ctx.strokeStyle = mbMode ? '#94a3b8' : (l.status === 'ok' ? '#2563eb' : '#f59e0b');
+        ctx.strokeStyle = mbMode ? PAL().mbLine : (l.status === 'ok' ? PAL().lineOk : PAL().lineWarn);
         ctx.lineWidth = mbMode ? 2 : 2.4; path(l.pts); ctx.stroke();
       }
       for (const h of hooks.draw) h();
@@ -412,16 +519,22 @@
     if (S.pick) {
       ctx.strokeStyle = '#d946ef'; ctx.lineWidth = 5;
       for (const id of S.picked) { const l = S.network.links.find((x) => x.id === id); if (l) { path(l.pts); ctx.stroke(); } }
+      (S.pickJns || []).forEach((no, i) => {
+        const j = S.base && S.base.junctions.find((q) => q.no === no);
+        if (!j || j.x === null) return;
+        ctx.strokeStyle = '#d946ef'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(sx(j.x), sy(j.y), 11, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#d946ef'; ctx.font = '600 12px "Segoe UI", sans-serif'; ctx.textAlign = 'left'; ctx.fillText(i ? 'To' : 'From', sx(j.x) + 13, sy(j.y) + 4);
+      });
     }
     // junctions + labels
     const vis = (x, y) => { const X = sx(x), Y = sy(y); return X > -20 && X < w + 20 && Y > -20 && Y < h + 20; };
     const jns = b ? b.junctions.filter((j) => j.found && j.x !== null && vis(j.x, j.y)) : [];
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = PAL().jn;
     for (const j of jns) { ctx.beginPath(); ctx.arc(sx(j.x), sy(j.y), 2.6, 0, Math.PI * 2); ctx.fill(); }
     if ($('showLabels').checked && b) {
       ctx.font = '11.5px "Segoe UI", "Nirmala UI", sans-serif'; ctx.textAlign = 'left';
       if (jns.length < 600) {
-        ctx.fillStyle = '#0f172a';
+        ctx.fillStyle = PAL().jnText;
         for (const j of jns) ctx.fillText(j.no, sx(j.x) + 4, sy(j.y) - 4);
       }
       const ls = b.lines.filter((l) => l.pts && l.pts.length && l.geomLen * S.view.k > 50);
@@ -431,47 +544,86 @@
           const m = ML.Geom.pointAt(l.pts, l.geomLen / 2);
           if (!vis(m.x, m.y)) continue;
           const t = l.no, tw = ctx.measureText(t).width + 6;
-          ctx.fillStyle = '#ffffffd0'; ctx.fillRect(sx(m.x) - tw / 2, sy(m.y) - 8, tw, 15);
-          ctx.fillStyle = S.mode === 'mb' ? '#334155' : (l.status === 'ok' ? '#1d4ed8' : '#b45309');
+          ctx.fillStyle = PAL().labelBg; ctx.fillRect(sx(m.x) - tw / 2, sy(m.y) - 8, tw, 15);
+          ctx.fillStyle = S.mode === 'mb' ? PAL().mbText : (l.status === 'ok' ? PAL().okText : PAL().warnText);
           ctx.fillText(t, sx(m.x), sy(m.y) + 4);
         }
       }
     }
   }
 
-  // ---------------- drawing background: other lines + texts ----------------
-  function makeBackground(pipeLayers) {
-    S.bg = null;
+  // ---------------- the drawing by layers (live layer preview + faint background) ----------------
+  // One Path2D per layer in drawing coordinates (× scale), drawn with the view transform: fast for 30 000+ lines.
+  function layerColour(name) {
+    const l = S.parsed.layers.find((x) => x.name === name);
+    let hex = l && WL.DxfParser.aciToHex ? WL.DxfParser.aciToHex(l.layerColor ?? (l.colors && l.colors[0] ? l.colors[0].aci : 7)) : '#475569';
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+    return hex;
+  }
+  function makeLayers() {
+    S.layers = null; S.bgTexts = null;
     if (!S.parsed || !S.parsed.raw) return;
-    const k = S.unitScale || 1, pipe = new Set(pipeLayers);
-    const lines = [];
+    const k = S.unitScale || Number($('unitScale').value) || 1;
+    const layers = new Map();
     for (const l of S.parsed.raw.lines || []) {
-      if (pipe.has(l.layer) || !l.pts || l.pts.length < 2) continue;
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      const pts = l.pts.map((q) => { const x = q.x * k, y = q.y * k; if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; return { x, y }; });
-      lines.push({ pts, x0, y0, x1, y1 });
+      if (!l.pts || l.pts.length < 2) continue;
+      let L = layers.get(l.layer);
+      if (!L) { L = { path: new Path2D(), x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, n: 0, colour: layerColour(l.layer) }; layers.set(l.layer, L); }
+      l.pts.forEach((q, i) => {
+        const x = q.x * k, y = q.y * k;
+        if (i) L.path.lineTo(x, y); else L.path.moveTo(x, y);
+        if (x < L.x0) L.x0 = x; if (y < L.y0) L.y0 = y; if (x > L.x1) L.x1 = x; if (y > L.y1) L.y1 = y;
+      });
+      L.n++;
     }
     const texts = (S.parsed.raw.texts || []).filter((t) => String(t.text || '').trim()).map((t) => ({ x: t.x * k, y: t.y * k, h: (t.height || 0) * k, rot: t.rotation || 0, text: String(t.text).trim() }));
-    // texts without a height (many PDFs): take 1/3 of the usual gap between a junction label and its junction
     const hs = texts.map((t) => t.h).filter((x) => x > 0).sort((a, b) => a - b);
-    const hDefault = hs.length ? hs[hs.length >> 1] : 1.6;
+    const hDefault = hs.length ? hs[hs.length >> 1] : 1.6; // PDFs often give no text height
     for (const t of texts) if (!(t.h > 0)) t.h = hDefault;
-    S.bg = { lines, texts };
+    S.layers = layers; S.layersScale = k; S.bgTexts = texts;
   }
-  function drawBackground(w, h) {
-    if (!S.bg || !$('showLabels').checked) return;
+  function strokeWorld(p2d, colour, px) {
+    const dpr = window.devicePixelRatio || 1, k = S.view.k;
+    ctx.save();
+    ctx.setTransform(dpr * k, 0, 0, -dpr * k, dpr * (W() / 2 - S.view.cx * k), dpr * (H() / 2 + S.view.cy * k));
+    ctx.lineWidth = px / k; ctx.strokeStyle = colour; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.stroke(p2d);
+    ctx.restore();
+  }
+  // preview: chosen layers in their own colour, the rest faint, the pointed-at layer bright pink on top.
+  // normal: only the non-pipe layers, faint (the network itself is drawn above).
+  function drawLayers(w, h, preview) {
+    if (!S.layers) return;
+    if (!preview && !$('bgOn').checked) return; // after "Network बनाएं": only when asked for
+    const chosen = new Set([...document.querySelectorAll('#layerList input:checked')].map((c) => c.dataset.layer));
     const vx0 = wx(0), vx1 = wx(w), vy0 = wy(h), vy1 = wy(0);
-    ctx.strokeStyle = '#e5e7eb'; ctx.lineWidth = 1;
-    let n = 0;
-    for (const l of S.bg.lines) {
-      if (l.x1 < vx0 || l.x0 > vx1 || l.y1 < vy0 || l.y0 > vy1) continue;
-      path(l.pts); ctx.stroke();
-      if (++n > 40000) break;
+    const inView = (L) => !(L.x1 < vx0 || L.x0 > vx1 || L.y1 < vy0 || L.y0 > vy1);
+    for (const [name, L] of S.layers) {
+      if (!inView(L) || chosen.has(name)) continue;
+      strokeWorld(L.path, PAL().faint, 1);
     }
-    const vis = S.bg.texts.filter((t) => t.x >= vx0 && t.x <= vx1 && t.y >= vy0 && t.y <= vy1);
-    const px = (t) => Math.max(8, Math.min(18, t.h * S.view.k));
+    if (preview) for (const [name, L] of S.layers) if (chosen.has(name) && inView(L)) strokeWorld(L.path, visibleOn(L.colour), 1.8);
+    const hv = S.hoverLayer && S.layers.get(S.hoverLayer);
+    if (hv && inView(hv)) { strokeWorld(hv.path, '#d946ef55', 7); strokeWorld(hv.path, '#d946ef', 2.4); }
+    if (preview) {
+      const n = chosen.size;
+      // above the legend, bottom left
+      const y0 = h - 60 - (hv ? 18 : 0);
+      ctx.font = '12.5px "Segoe UI", "Nirmala UI", sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      const t1 = ML.I18n.t(`चुनी pipe layers: ${n} (अपने रंग में) — बाकी हल्की`), t2 = hv ? `${S.hoverLayer}: ${hv.n}` : '';
+      const bw = Math.max(ctx.measureText(t1).width, ctx.measureText(t2).width) + 16;
+      ctx.fillStyle = PAL().boxBg; ctx.fillRect(10, y0, bw, hv ? 40 : 22);
+      ctx.fillStyle = PAL().boxText; ctx.fillText(t1, 18, y0 + 16);
+      if (hv) { ctx.fillStyle = '#a21caf'; ctx.fillText(t2, 18, y0 + 34); }
+    }
+  }
+  function drawTexts(w, h) {
+    if (!S.bgTexts || !$('showLabels').checked) return;
+    const vx0 = wx(0), vx1 = wx(w), vy0 = wy(h), vy1 = wy(0);
+    const vis = S.bgTexts.filter((t) => t.x >= vx0 && t.x <= vx1 && t.y >= vy0 && t.y <= vy1);
     if (!vis.length || vis.length > 1500 || (vis[0].h * S.view.k) < 4) return; // zoom in to read them
-    ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const px = (t) => Math.max(8, Math.min(18, t.h * S.view.k));
+    ctx.fillStyle = PAL().text; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     for (const t of vis) {
       ctx.save(); ctx.translate(sx(t.x), sy(t.y)); if (t.rot) ctx.rotate(-t.rot * Math.PI / 180);
       ctx.font = `${px(t)}px "Segoe UI", "Nirmala UI", sans-serif`; ctx.fillText(t.text, 0, 0); ctx.restore();
@@ -514,11 +666,21 @@
     const r = cv.getBoundingClientRect();
     const l = nearestLink(e.clientX - r.left, e.clientY - r.top);
     if (S.pick) {
+      // a junction near the click = an end of the line (first From, then To); a second click on it takes it back
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      let jn = null, jd = 9;
+      for (const j of (S.base ? S.base.junctions : [])) { if (!j.found || j.x === null) continue; const d = Math.hypot(sx(j.x) - px, sy(j.y) - py); if (d < jd) { jd = d; jn = j; } }
+      if (jn) {
+        const k = S.pickJns.indexOf(jn.no);
+        if (k >= 0) S.pickJns.splice(k, 1); else if (S.pickJns.length < 2) S.pickJns.push(jn.no); else S.pickJns[1] = jn.no;
+        renderManual(); draw(); return;
+      }
       if (!l) return;
       if (S.picked.has(l.id)) S.picked.delete(l.id); else S.picked.add(l.id);
       renderManual(); draw(); return;
     }
     if (S.mode === 'mb') { if (hooks.click) hooks.click(l); return; }
+    if (S.base && hooks.baseClick && hooks.baseClick(e, l)) return;
     if (!S.base || !l) return;
     const line = S.base.lines.find((x) => (x.linkIds || []).includes(l.id));
     if (line) {
@@ -530,6 +692,6 @@
 
   function renderAll() { renderStats(); renderTables(); renderManual(); draw(); for (const h of hooks.baseChanged) h(); }
   if (tauri()) tauri()('page_ready').catch(() => {});
-  window.MLUI = { S, hooks, setDirty, draw, fitBox, fitView, zoomTo, toast, busy, download, esc, f2, sx, sy, wx, wy, ctx, path, stem, renderAll };
+  window.MLUI = { S, hooks, endPick, setDirty, dark, PAL, visibleOn, makeLayers, selectLine, renderTables, renderStats, renderManual, nearestLink, draw, fitBox, fitView, zoomTo, toast, busy, download, esc, f2, sx, sy, wx, wy, ctx, path, stem, renderAll };
   resize();
 })();

@@ -12,6 +12,8 @@
     if (skip(n.parentElement)) return;
     const cur = n.data;
     if (!DEV.test(cur)) return;
+    const prev = done.get(n);
+    if (prev && prev.en === cur) return; // our own English already
     const en = I.tr(cur);
     if (en !== cur) { done.set(n, { hi: cur, en }); n.data = en; }
   }
@@ -21,7 +23,9 @@
       const v = el.getAttribute && el.getAttribute(a);
       if (!v || !DEV.test(v)) continue;
       const en = I.tr(v);
+      if (en === v) continue; // writing the same value again would fire the observer again, for ever
       const rec = doneAttr.get(el) || {};
+      if (rec[a] && rec[a].en === v) continue; // our own English already
       rec[a] = { hi: v, en }; doneAttr.set(el, rec);
       el.setAttribute(a, en);
     }

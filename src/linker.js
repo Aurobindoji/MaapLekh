@@ -577,38 +577,58 @@
       const near = ratios.filter((r) => Math.abs(r / med - 1) < 0.03).length;
       if (near >= Math.max(3, ratios.length * 0.4)) stats.scaleHint = { ratio: med, agree: near, of: ratios.length };
     }
-    return { version: 1, lines, junctions: jlist, unused: pipes && pipes.length ? unused : [], issues, stats, opts: o, locked: false };
+    const baseOut = { version: 1, lines, junctions: jlist, unused: pipes && pipes.length ? unused : [], issues, stats, opts: o, locked: false };
+    checkJunctions(baseOut);
+    return baseOut;
   }
 
-  // Manual link (page click): give a line the chosen drawing links, oriented from its From junction when known.
-  function manualLink(base, network, lineNo, linkIds) {
+  // Manual link (page clicks): give a line the chosen drawing pieces. The pieces may be broken (PDF strokes with gaps):
+  // they are chained nearest end to nearest end and each gap is bridged with a straight piece. opts.fromJn / opts.toJn
+  // (junction numbers clicked as ends) start / end the line at those junctions.
+  function manualLink(base, network, lineNo, linkIds, opts = {}) {
     const g = makeGraph(network);
     const rec = base.lines.find((l) => l.no === lineNo);
-    if (!rec || !linkIds.length) return { ok: false, msg: 'Line या drawing का हिस्सा नहीं चुना' };
-    // order the chosen links into one chain
-    const set = new Set(linkIds);
-    const deg = new Map();
-    for (const id of set) { const l = g.links.get(id); for (const n of [l.from, l.to]) deg.set(n, (deg.get(n) || 0) + 1); }
-    const ends = [...deg.entries()].filter(([, d]) => d === 1).map(([n]) => n);
-    if (ends.length !== 2 || [...deg.values()].some((d) => d > 2)) return { ok: false, msg: 'चुने हुए हिस्से एक सीधी लगातार line नहीं बनाते' };
-    const fromNode = base.junctions.find((j) => j.no === rec.from);
-    let start = ends[0];
-    if (fromNode && fromNode.found) {
-      const d0 = Math.hypot(g.nodes.get(ends[0]).x - fromNode.x, g.nodes.get(ends[0]).y - fromNode.y);
-      const d1 = Math.hypot(g.nodes.get(ends[1]).x - fromNode.x, g.nodes.get(ends[1]).y - fromNode.y);
-      if (d1 < d0) start = ends[1];
+    const pieces = [...new Set(linkIds)].map((id) => g.links.get(id)).filter(Boolean).map((l) => ({ id: l.id, pts: l.pts }));
+    if (!rec || !pieces.length) return { ok: false, msg: 'Line या drawing का हिस्सा नहीं चुना' };
+    const jnAt = (no) => { const j = no && base.junctions.find((q) => q.no === no && q.found && q.x !== null); return j ? { x: j.x, y: j.y } : null; };
+    const A = jnAt(opts.fromJn), B = jnAt(opts.toJn);
+    const d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    const first = (pc) => pc.pts[0], last = (pc) => pc.pts[pc.pts.length - 1];
+    // where to start: the clicked From junction, else the line's From junction, else the loneliest piece end
+    let cur = A || jnAt(rec.from);
+    if (!cur) {
+      let best = -1;
+      for (const pc of pieces) for (const e of [first(pc), last(pc)]) {
+        let near = Infinity;
+        for (const q of pieces) if (q !== pc) near = Math.min(near, d(e, first(q)), d(e, last(q)));
+        if (near > best) { best = near; cur = e; }
+      }
     }
+    const parts = A ? [[A]] : [];
     const ids = [];
-    let at = start;
-    const left = new Set(set);
+    let gaps = 0, gapLen = 0;
+    const left = new Set(pieces);
     while (left.size) {
-      const e = (g.adj.get(at) || []).find((x) => left.has(x.link));
-      if (!e) break;
-      ids.push(e.link); left.delete(e.link); at = e.other;
+      let pick = null, flip = false, bd = Infinity;
+      for (const pc of left) {
+        const d0 = d(cur, first(pc)), d1 = d(cur, last(pc));
+        if (d0 < bd) { bd = d0; pick = pc; flip = false; }
+        if (d1 < bd) { bd = d1; pick = pc; flip = true; }
+      }
+      if ((parts.length || A) && bd > 1e-6) { gaps++; gapLen += bd; }
+      const pts = flip ? pick.pts.slice().reverse() : pick.pts;
+      parts.push(pts); ids.push(pick.id); left.delete(pick);
+      cur = pts[pts.length - 1];
     }
-    const { pts } = chainPolyline(g, start, ids);
+    if (B) { const gb = d(cur, B); if (gb > 1e-6) { gaps++; gapLen += gb; } parts.push([B]); }
+    const pts = Geom.concat(parts);
+    if (pts.length < 2) return { ok: false, msg: 'चुने हुए हिस्से एक सीधी लगातार line नहीं बनाते' };
+    const set = new Set(ids);
+    if (opts.fromJn && A) rec.from = opts.fromJn;
+    if (opts.toJn && B) rec.to = opts.toJn;
     rec.pts = pts; rec.linkIds = ids; rec.geomLen = Geom.length(pts); rec.match = 'manual';
     rec.notes = [];
+    if (gaps) rec.notes.push(`${gaps} जगह खाली हिस्से सीधे जोड़े (कुल ${gapLen.toFixed(1)} m)`);
     const shared = base.lines.filter((x) => x !== rec && (x.linkIds || []).some((id) => set.has(id))).map((x) => x.no);
     if (shared.length) rec.notes.push(`drawing का हिस्सा Line ${shared.join(', ')} के साथ साझा`);
     if (rec.designLen) {
@@ -616,7 +636,7 @@
       rec.lenDiffPct = pct;
       if (Math.abs(pct) > base.opts.lenTolPct) rec.notes.push(`लंबाई: table ${rec.designLen.toFixed(2)} m, drawing ${rec.geomLen.toFixed(2)} m (${pct.toFixed(1)} %)`);
     }
-    rec.status = rec.notes.length ? 'warn' : 'ok';
+    rec.status = rec.notes.some((x) => !/खाली हिस्से सीधे जोड़े/.test(x)) ? 'warn' : 'ok';
     base.issues = base.issues.filter((i) => !(i.line === lineNo && (i.code === 'unlinked' || i.code === 'len_diff' || i.code === 'overlap')));
     if (shared.length) base.issues.push({ level: 'error', code: 'overlap', msg: `Line ${lineNo} और Line ${shared.join(', ')} drawing की एक ही line पर पड़ रही हैं (हाथ से जोड़ा)`, line: lineNo });
     if (rec.designLen && Math.abs(rec.lenDiffPct) > base.opts.lenTolPct) base.issues.push({ level: 'warn', code: 'len_diff', msg: `Line ${lineNo}: table ${rec.designLen.toFixed(2)} m बनाम drawing ${rec.geomLen.toFixed(2)} m (${rec.lenDiffPct.toFixed(1)} %)`, line: lineNo });
@@ -625,8 +645,209 @@
     base.stats.warn = base.lines.filter((l) => l.status === 'warn').length;
     base.stats.error = base.lines.filter((l) => l.status === 'error').length;
     base.stats.byMatch = base.lines.reduce((m, l) => { m[l.match] = (m[l.match] || 0) + 1; return m; }, {});
+    base.edited = true;
+    checkJunctions(base);
+    return { ok: true, gaps, gapLen };
+  }
+
+  // ---------- hand corrections (base not locked) ----------
+  const same = (p, q) => Math.abs(p.x - q.x) < 1e-6 && Math.abs(p.y - q.y) < 1e-6;
+  const ends = (l) => [l.pts[0], l.pts[l.pts.length - 1]];
+  function refreshStats(base) {
+    const st = base.stats;
+    st.lines = base.lines.length;
+    st.linked = base.lines.filter((l) => l.pts).length;
+    st.ok = base.lines.filter((l) => l.status === 'ok').length;
+    st.warn = base.lines.filter((l) => l.status === 'warn').length;
+    st.error = base.lines.filter((l) => l.status === 'error').length;
+    st.junctions = base.junctions.length;
+    st.junctionsFound = base.junctions.filter((j) => j.found).length;
+    st.byMatch = base.lines.reduce((m, l) => { m[l.match] = (m[l.match] || 0) + 1; return m; }, {});
+    base.edited = true;
+  }
+  // From / To of drawing-made lines follow the junction labels at their ends (table-made lines keep the table's)
+  function relabelEnds(base) {
+    if (base.stats.mode === 'table') return;
+    const at = (p) => (base.junctions.find((j) => j.found && j.x !== null && Math.abs(j.x - p.x) < 1e-6 && Math.abs(j.y - p.y) < 1e-6) || {}).no;
+    for (const l of base.lines) if (l.pts && l.pts.length) { const [a, b] = ends(l); l.from = at(a) || l.from; l.to = at(b) || l.to; }
+  }
+  // A junction is right only on a joint: at an end of some line. On a line's inside (not its end) = "mid".
+  function checkJunctions(base) {
+    const out = [];
+    // lines ending at each point (to find two-line joints)
+    const key = (q) => q.x.toFixed(6) + ',' + q.y.toFixed(6);
+    const endsAt = new Map();
+    for (const l of base.lines) if (l.pts && l.pts.length > 1) for (const e of ends(l)) { const k = key(e); if (!endsAt.has(k)) endsAt.set(k, []); endsAt.get(k).push(l); }
+    const suspects = [];
+    for (const j of base.junctions) {
+      j.mid = false; j.loose = false; j.suspect = false; j.suspectWith = null;
+      if (j.found && j.x !== null) {
+        // a label that cut one pipe in two: only two lines meet here and one of them has no Line No of its own
+        const ls = endsAt.get(key(j)) || [];
+        if (ls.length === 2 && ls.some((l) => l.match === 'auto')) { j.suspect = true; j.suspectWith = ls.map((l) => l.no); suspects.push(j); }
+      }
+      if (!j.found || j.x === null) continue;
+      const P = { x: j.x, y: j.y };
+      let atEnd = false, inside = null;
+      for (const l of base.lines) {
+        if (!l.pts || l.pts.length < 2) continue;
+        if (ends(l).some((e) => same(e, P))) { atEnd = true; break; }
+        if (!inside && Geom.distToPolyline(P.x, P.y, l.pts).dist < 1e-3) inside = l.no;
+      }
+      if (!atEnd && inside) { j.mid = true; j.midLine = inside; out.push(j); }
+      else if (!atEnd) j.loose = true;
+    }
+    base.issues = base.issues.filter((i) => i.code !== 'jn_mid' && i.code !== 'jn_suspect');
+    for (const j of out) base.issues.push({ level: 'warn', code: 'jn_mid', msg: `Junction ${j.no} line ${j.midLine} के बीच में है, जोड़ पर नहीं`, jn: j.no, x: j.x, y: j.y });
+    for (const j of suspects) base.issues.push({ level: 'warn', code: 'jn_suspect', msg: `Junction ${j.no} शायद pipe के बीच में है (${j.suspectWith.join(' और ')} यहाँ मिलती हैं, एक बिना नंबर की)`, jn: j.no, x: j.x, y: j.y });
+    return out;
+  }
+  function renameLine(base, oldNo, newNo) {
+    newNo = normLabel(newNo);
+    if (!newNo) return { ok: false, msg: 'नया नंबर खाली है' };
+    if (newNo !== oldNo && base.lines.some((l) => l.no === newNo)) return { ok: false, msg: `Line ${newNo} पहले से है` };
+    const l = base.lines.find((x) => x.no === oldNo);
+    if (!l) return { ok: false, msg: 'Line नहीं मिली' };
+    l.no = newNo; l.renamedFrom = l.renamedFrom || oldNo;
+    for (const i of base.issues) if (i.line === oldNo) i.line = newNo;
+    refreshStats(base);
+    return { ok: true };
+  }
+  function renameJunction(base, oldNo, newNo) {
+    newNo = normLabel(newNo);
+    if (!newNo) return { ok: false, msg: 'नया नंबर खाली है' };
+    if (newNo !== oldNo && base.junctions.some((j) => j.no === newNo)) return { ok: false, msg: `Junction ${newNo} पहले से है` };
+    const j = base.junctions.find((x) => x.no === oldNo);
+    if (!j) return { ok: false, msg: 'Junction नहीं मिला' };
+    j.no = newNo;
+    for (const l of base.lines) { if (l.from === oldNo) l.from = newNo; if (l.to === oldNo) l.to = newNo; }
+    refreshStats(base); checkJunctions(base);
+    return { ok: true };
+  }
+  function moveJunction(base, no, x, y) {
+    const j = base.junctions.find((q) => q.no === no);
+    if (!j) return { ok: false, msg: 'Junction नहीं मिला' };
+    const other = base.junctions.find((q) => q !== j && q.found && q.x !== null && Math.abs(q.x - x) < 1e-6 && Math.abs(q.y - y) < 1e-6);
+    if (other) return { ok: false, msg: `उस बिंदु पर पहले से ${other.no} है` };
+    j.x = x; j.y = y; j.found = true; j.source = 'हाथ से';
+    relabelEnds(base); refreshStats(base); checkJunctions(base);
+    return { ok: true };
+  }
+  function addJunction(base, no, x, y) {
+    no = normLabel(no);
+    if (!no) return { ok: false, msg: 'नया नंबर खाली है' };
+    if (base.junctions.some((j) => j.no === no)) return { ok: false, msg: `Junction ${no} पहले से है` };
+    if (base.junctions.some((q) => q.found && q.x !== null && Math.abs(q.x - x) < 1e-6 && Math.abs(q.y - y) < 1e-6)) return { ok: false, msg: 'उस बिंदु पर पहले से junction है' };
+    base.junctions.push({ no, x, y, gl: null, found: true, source: 'हाथ से' });
+    relabelEnds(base); refreshStats(base); checkJunctions(base);
+    return { ok: true };
+  }
+  function deleteJunction(base, no) {
+    const i = base.junctions.findIndex((q) => q.no === no);
+    if (i < 0) return { ok: false, msg: 'Junction नहीं मिला' };
+    base.junctions.splice(i, 1);
+    base.issues = base.issues.filter((q) => q.jn !== no);
+    refreshStats(base); checkJunctions(base);
+    return { ok: true };
+  }
+  function deleteLine(base, no) {
+    const i = base.lines.findIndex((l) => l.no === no);
+    if (i < 0) return { ok: false, msg: 'Line नहीं मिली' };
+    base.lines.splice(i, 1);
+    base.issues = base.issues.filter((q) => q.line !== no);
+    refreshStats(base); checkJunctions(base);
+    return { ok: true };
+  }
+  // Split a network link at point p (on it): two links in its place, and in every line that used it.
+  function splitLink(base, network, linkId, p) {
+    const l = network.links.find((x) => x.id === linkId);
+    const r = Geom.distToPolyline(p.x, p.y, l.pts), L = Geom.length(l.pts);
+    if (r.chainage < 1e-6 || r.chainage > L - 1e-6) return same(Geom.pointAt(l.pts, 0), p) ? l.from : l.to;
+    const nid = 'U' + (network.nodes.length + 1) + '_' + Math.round(Math.random() * 1e6);
+    const q = Geom.pointAt(l.pts, r.chainage);
+    network.nodes.push({ id: nid, x: q.x, y: q.y, label: '', type: 'junction' });
+    const a = { id: l.id + 'a', from: l.from, to: nid, pts: Geom.substring(l.pts, 0, r.chainage) };
+    const b = { id: l.id + 'b', from: nid, to: l.to, pts: Geom.substring(l.pts, r.chainage, L) };
+    network.links.splice(network.links.indexOf(l), 1, a, b);
+    for (const ln of base.lines) {
+      const k = (ln.linkIds || []).indexOf(linkId);
+      if (k < 0) continue;
+      // keep walking order: which half touches the previous end of the line?
+      const prevEnd = k === 0 ? ln.pts[0] : null;
+      const aFirst = prevEnd ? (same(a.pts[0], prevEnd) || same(a.pts[a.pts.length - 1], prevEnd)) : true;
+      ln.linkIds.splice(k, 1, ...(aFirst ? [a.id, b.id] : [b.id, a.id]));
+    }
+    return nid;
+  }
+  // A new line drawn by hand: points in base coordinates; each end may sit on a node (nodeId) or on a link (linkId)
+  function addDrawnLine(base, network, pts, startSnap, endSnap, no) {
+    no = normLabel(no);
+    if (!no) return { ok: false, msg: 'Line No दें' };
+    if (base.lines.some((l) => l.no === no)) return { ok: false, msg: `Line ${no} पहले से है` };
+    if (pts.length < 2 || Geom.length(pts) <= 0) return { ok: false, msg: 'कम से कम दो बिंदु चाहिए' };
+    const endNode = (snap, p) => {
+      if (snap && snap.nodeId) return snap.nodeId;
+      if (snap && snap.linkId) return splitLink(base, network, snap.linkId, p);
+      const id = 'U' + (network.nodes.length + 1) + '_' + Math.round(Math.random() * 1e6);
+      network.nodes.push({ id, x: p.x, y: p.y, label: '', type: 'junction' });
+      return id;
+    };
+    const a = endNode(startSnap, pts[0]), b = endNode(endSnap, pts[pts.length - 1]);
+    const na = network.nodes.find((x) => x.id === a), nb = network.nodes.find((x) => x.id === b);
+    const P = pts.map((p) => ({ x: p.x, y: p.y }));
+    P[0] = { x: na.x, y: na.y }; P[P.length - 1] = { x: nb.x, y: nb.y };
+    const id = 'D' + (network.links.length + 1) + '_' + Math.round(Math.random() * 1e6);
+    network.links.push({ id, from: a, to: b, pts: P });
+    const at = (p) => (base.junctions.find((j) => j.found && j.x !== null && same(j, p)) || {}).no;
+    base.lines.push({ no, from: at(P[0]) || '', to: at(P[P.length - 1]) || '', dia: null, material: '', designLen: null, match: 'drawn', notes: ['हाथ से खींची'], pts: P, linkIds: [id], geomLen: Geom.length(P), status: 'ok' });
+    refreshStats(base); checkJunctions(base);
+    return { ok: true, linkId: id };
+  }
+  // Remove a junction that cut one pipe in two: the two lines meeting there become one (the one with a Line No)
+  function mergeAtJunction(base, no) {
+    const j = base.junctions.find((q) => q.no === no);
+    if (!j || !j.found) return { ok: false, msg: 'Junction नहीं मिला' };
+    const P = { x: j.x, y: j.y };
+    const ls = base.lines.filter((l) => l.pts && l.pts.length > 1 && ends(l).some((e) => same(e, P)));
+    if (ls.length !== 2) return { ok: false, msg: 'यहाँ ठीक दो lines नहीं मिलतीं' };
+    const [keep, drop] = ls[0].match === 'auto' && ls[1].match !== 'auto' ? [ls[1], ls[0]] : [ls[0], ls[1]];
+    // keep ends at P, drop starts at P
+    const kEndsAtP = same(keep.pts[keep.pts.length - 1], P);
+    const kPts = kEndsAtP ? keep.pts : keep.pts.slice().reverse();
+    const kIds = kEndsAtP ? keep.linkIds : keep.linkIds.slice().reverse();
+    const dStartsAtP = same(drop.pts[0], P);
+    const dPts = dStartsAtP ? drop.pts : drop.pts.slice().reverse();
+    const dIds = dStartsAtP ? drop.linkIds : drop.linkIds.slice().reverse();
+    const pts = Geom.concat([kPts, dPts]);
+    const keepFrom = kEndsAtP ? keep.from : keep.to;
+    const dropTo = dStartsAtP ? drop.to : drop.from;
+    // keep the original direction of the kept line when it ran away from P
+    const forward = kEndsAtP;
+    keep.pts = forward ? pts : pts.slice().reverse();
+    keep.linkIds = forward ? kIds.concat(dIds) : kIds.concat(dIds).reverse();
+    if (forward) { keep.from = keepFrom; keep.to = dropTo; } else { keep.from = dropTo; keep.to = keepFrom; }
+    keep.geomLen = Geom.length(keep.pts);
+    keep.notes = (keep.notes || []).filter((x) => !/^लंबाई/.test(x)).concat([`हाथ से मिलाया (${drop.no} और ${no} हटाए)`]);
+    if (keep.designLen) {
+      keep.lenDiffPct = ((keep.geomLen - keep.designLen) / keep.designLen) * 100;
+      const tol = Number.isInteger(keep.designLen) ? 0.5 : 0;
+      if (Math.abs(keep.lenDiffPct) > (base.opts.lenTolPct || 2) && Math.abs(keep.geomLen - keep.designLen) > tol + 1e-9) keep.notes.push(`लंबाई: table ${keep.designLen.toFixed(2)} m, drawing ${keep.geomLen.toFixed(2)} m (${keep.lenDiffPct.toFixed(1)} %)`);
+    }
+    keep.status = keep.notes.some((x) => /^लंबाई/.test(x)) ? 'warn' : 'ok';
+    base.lines.splice(base.lines.indexOf(drop), 1);
+    base.junctions.splice(base.junctions.indexOf(j), 1);
+    base.issues = base.issues.filter((q) => q.jn !== no && q.line !== drop.no && !(q.line === keep.no && q.code === 'len_diff'));
+    refreshStats(base); checkJunctions(base);
+    return { ok: true, line: keep.no };
+  }
+  function setChecked(base, kind, no, value) {
+    const list = kind === 'line' ? base.lines : base.junctions;
+    const r = list.find((x) => x.no === no);
+    if (!r) return { ok: false };
+    r.checked = !!value;
     return { ok: true };
   }
 
-  return { buildBase, manualLink, guessPipeLayers, shortestPath, collectLabelTexts, DEFAULTS };
+  return { buildBase, manualLink, guessPipeLayers, shortestPath, collectLabelTexts, DEFAULTS,
+    checkJunctions, mergeAtJunction, renameLine, renameJunction, moveJunction, addJunction, deleteJunction, deleteLine, splitLink, addDrawnLine, setChecked, relabelEnds };
 });

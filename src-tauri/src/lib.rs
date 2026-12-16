@@ -9,6 +9,13 @@ use tauri::{Emitter, Manager};
 
 static ALLOW_CLOSE: AtomicBool = AtomicBool::new(false);
 static PAGE_READY: AtomicBool = AtomicBool::new(false);
+/// Time (ms since start) of the last close question sent to the page: a second close within 4 s closes anyway,
+/// so a page that hangs can never keep the window open.
+static ASKED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn now_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
 
 #[derive(Serialize)]
 struct SaveResult {
@@ -99,6 +106,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !ALLOW_CLOSE.load(Ordering::SeqCst) && PAGE_READY.load(Ordering::SeqCst) {
+                    let now = now_ms();
+                    let asked = ASKED_AT.load(Ordering::SeqCst);
+                    if asked != 0 && now.saturating_sub(asked) < 4000 {
+                        return; // second close while the page is silent: let it close
+                    }
+                    ASKED_AT.store(now, Ordering::SeqCst);
                     api.prevent_close();
                     let _ = window.emit("maaplekh-close-requested", ());
                 }

@@ -22,7 +22,7 @@ function texts() {
   const root = path.join(__dirname, '..');
   const out = new Set();
   const add = (s) => { s = s.replace(/\s+/g, ' ').trim(); if (s && DEV.test(s)) out.add(s); };
-  for (const f of ['ui.js', 'ui_mb.js', 'linker.js', 'mb.js', 'marks.js', 'pin.js']) {
+  for (const f of ['ui.js', 'ui_mb.js', 'ui_edit.js', 'linker.js', 'mb.js', 'marks.js', 'pin.js']) {
     const src = fs.readFileSync(path.join(root, 'src', f), 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     const re = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
     let m;
@@ -31,6 +31,7 @@ function texts() {
       if (!DEV.test(lit) || /addEventListener|function |=>/.test(lit)) continue;
       const s = (m[3] !== undefined ? render(lit) : lit).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\'/g, "'");
       for (const part of s.split(/<[^>]+>/)) add(part);
+      s.replace(/(?:title|placeholder)="([^"$]*)"/g, (_, v) => add(v));
     }
   }
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<div class="gscroll" data-lang="hi">[\s\S]*?<\/div>\s*<div class="gscroll" data-lang="en"/, '<div ');
@@ -44,6 +45,9 @@ module.exports = function (test) {
     const left = [];
     for (const s of texts()) { const e = I18n.tr(s); if (DEV.test(e)) left.push(`${s}  =>  ${e}`); }
     assert.deepStrictEqual(left, []);
+  });
+  test('i18n: translating an English result again changes nothing (no endless re-translation on the page)', () => {
+    for (const s of texts()) { const e = I18n.tr(s); assert.strictEqual(I18n.tr(e), e, s); }
   });
   test('i18n: templates keep the values and their order', () => {
     assert.strictEqual(I18n.tr('Line P-4 का 10.00 m पहले भी मापा जा चुका (MB 1/1) — दोहरा माप'), '10.00 m of line P-4 already measured (MB 1/1) — double measure');
