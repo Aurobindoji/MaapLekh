@@ -279,7 +279,7 @@ require('./test_mb.js')(test, near, {
 (async () => {
   let fail = 0;
   for (const t of tests) {
-    try { await t.fn(); console.log('ok   ' + t.name); } catch (e) { fail++; console.log('FAIL ' + t.name + '\n     ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n     ') : e)); }
+    try { await t.fn(); console.log('ok   ' + t.name); } catch (e) { fail++; console.log('FAIL ' + t.name + '\n     ' + (e && e.stack ? e.stack.split('\n').slice(0, 12).join('\n     ') : e)); }
   }
   console.log(`\n${tests.length - fail} / ${tests.length} pass`);
   process.exit(fail ? 1 : 0);

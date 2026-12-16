@@ -74,7 +74,7 @@
     const pick = new Set((sized.length ? sized : named.length ? named : layers.filter((l) => l.suggestedRole === 'pipe')).map((l) => l.name));
     layers.sort((a, b) => pick.has(b.name) - pick.has(a.name) || b.lines - a.lines);
     for (const l of layers) {
-      const col = WL.DxfParser.aciToHex ? WL.DxfParser.aciToHex(l.color) : '#888';
+      const col = WL.DxfParser.aciToHex ? WL.DxfParser.aciToHex(l.layerColor ?? (l.colors && l.colors[0] ? l.colors[0].aci : 7)) : '#888';
       list.insertAdjacentHTML('beforeend', `<label><input type="checkbox" data-layer="${esc(l.name)}" ${pick.has(l.name) ? 'checked' : ''}><i style="background:${esc(col)}"></i>${esc(l.name)}<span class="cnt">${l.lines}</span></label>`);
     }
     $('unitScale').value = p.suggestedScale || 1;

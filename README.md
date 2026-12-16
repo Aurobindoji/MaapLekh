@@ -3,7 +3,7 @@
 माप पुस्तिका (MB) की entries को water network की design drawing पर अपने-आप अंकित करने का offline app।
 बिछी pipe एक रंग में और सड़क मरम्मत दूसरे रंग में; साथ में line-wise प्रगति और RA Bill का सार।
 
-**अभी: पड़ाव 1 (Base) + पड़ाव 2 (MB entries) + पड़ाव 3 (अंकित DXF / PDF)**।
+**अभी: पड़ाव 1 (Base) + 2 (MB entries) + 3 (अंकित DXF / PDF) + 4 (सड़क मरम्मत प्रकार-वार)**।
 
 ## चलाना
 `index.html` को Chrome / Edge में खोलें (internet नहीं चाहिए)। Tests: `node tests/run.js`।
@@ -41,6 +41,14 @@
   drawing के — AutoCAD में designer की drawing पर 0,0 पर Insert / Xref करें।
 - **PDF**: एक पन्ना, बाईं ओर नक्शा (drawing की बाकी रेखाएँ हल्की), दाईं ओर शीर्षक, संकेत और सारांश (हिंदी में)।
   यह image वाली PDF है (छपाई के लिए); नापने / बदलने के लिए DXF लें।
+
+## पड़ाव 4 (सड़क मरम्मत) में क्या है
+- सड़क मरम्मत pipe के दाईं ओर एक पट्टी (band): चौड़ाई = MB की चौड़ाई, पर कम से कम "पट्टी की कम से कम चौड़ाई"।
+- प्रकार अपने-आप पहचाने जाते हैं ("C.C.", "cc road", "सीसी" → CC; "bitumen", "डामर" → BT; "gitti" → WBM;
+  "kharanja", "ईंट" → खड़ंजा; interlocking / paver) और RA Bill सार में एक साथ गिने जाते हैं।
+- हर प्रकार की अपनी DXF layer (MB_ROAD_CC, _BT, _IL, _WBM, _BRICK, _OTHER), रंग और hatch:
+  CC आड़ी रेखाएँ, BT तिरछी, Interlocking जाली, WBM छोटे निशान, खड़ंजा ईंट जैसा। PDF में हल्का भराव + वही hatch,
+  संकेत में हर प्रकार का नमूना। "प्रकार-वार" बंद करें तो एक ही MB_ROAD_REST layer (सिर्फ़ पट्टी)।
 
 ## Files
 - `src/geom.js` — polyline लंबाई, दूरी, chainage, substring (पड़ाव 3 का अंकन इसी पर)

@@ -24,6 +24,45 @@
     MB_LABELS: { aci: 7, hex: '#0f172a', title: 'MB संदर्भ', en: 'MB reference' }
   };
 
+  // Road restoration by kind: colour (ACI / hex) and hatch inside the band
+  const ROAD_STYLE = {
+    CC: { aci: 30, hex: '#f97316', pattern: 'perp' },
+    BT: { aci: 32, hex: '#9a3412', pattern: 'diag' },
+    IL: { aci: 1, hex: '#dc2626', pattern: 'cross' },
+    WBM: { aci: 42, hex: '#ca8a04', pattern: 'ticks' },
+    BRICK: { aci: 22, hex: '#c2410c', pattern: 'brick' },
+    OTHER: { aci: 40, hex: '#fb923c', pattern: 'none' }
+  };
+
+  // Point, tangent and left normal at chainage s
+  function frameAt(pts, s) {
+    let run = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], L = Math.hypot(b.x - a.x, b.y - a.y);
+      if (run + L >= s || i === pts.length - 1) {
+        const t = L > 0 ? Math.max(0, Math.min(1, (s - run) / L)) : 0;
+        const tx = L > 0 ? (b.x - a.x) / L : 1, ty = L > 0 ? (b.y - a.y) / L : 0;
+        return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), nx: -ty, ny: tx };
+      }
+      run += L;
+    }
+    return { x: pts[0].x, y: pts[0].y, nx: 0, ny: 1 };
+  }
+  // A band right of the pipe from offset o1 to o2 (o1 < o2, metres), outline + hatch segments
+  function roadBand(g, o1, o2, pattern) {
+    const e1 = offset(g, -o1), e2 = offset(g, -o2);
+    const outline = e1.concat(e2.slice().reverse(), [e1[0]]);
+    const len = Geom.length(g), w = o2 - o1, sp = Math.max(w, 0.5);
+    const at = (s, o) => { const f = frameAt(g, Math.max(0, Math.min(len, s))); return { x: f.x - f.nx * o, y: f.y - f.ny * o }; };
+    const hatch = [];
+    if (pattern === 'perp' || pattern === 'brick') for (let s = sp / 2; s < len; s += sp) hatch.push([at(s, o1), at(s, o2)]);
+    if (pattern === 'brick') hatch.push(offset(g, -(o1 + o2) / 2));
+    if (pattern === 'diag' || pattern === 'cross') for (let s = 0; s + w <= len + 1e-9; s += sp) hatch.push([at(s, o1), at(s + w, o2)]);
+    if (pattern === 'cross') for (let s = 0; s + w <= len + 1e-9; s += sp) hatch.push([at(s + w, o1), at(s, o2)]);
+    if (pattern === 'ticks') for (let s = sp / 2; s < len; s += sp) hatch.push([at(s - w * 0.2, (o1 + o2) / 2), at(s + w * 0.2, (o1 + o2) / 2)]);
+    return { outline, hatch, outer: e2 };
+  }
+
   // Parallel offset of a polyline (left of travel when d > 0), corners by averaged normals
   function offset(pts, d) {
     if (!d || pts.length < 2) return pts.map((p) => ({ x: p.x, y: p.y }));
@@ -94,11 +133,11 @@
    * @param opts     { bills: array|null (null = all), textH (m), roadOffset (m), labels, jnLabels, byBill, background: [{layer, pts}] }
    */
   function build(base, res, opts = {}) {
-    const o = Object.assign({ bills: null, textH: 1.5, roadOffset: 2, labels: true, jnLabels: true, byBill: false, background: null }, opts);
+    const o = Object.assign({ bills: null, textH: 1.5, roadOffset: 2, minBand: 1.5, roadByType: true, labels: true, jnLabels: true, byBill: false, background: null }, opts);
     const want = o.bills ? new Set(o.bills) : null;
     const layers = new Map();
     const layer = (name, def) => {
-      if (!layers.has(name)) layers.set(name, Object.assign({ name, polys: [], texts: [] }, def || LAYERS[name] || LAYERS.MB_LABELS));
+      if (!layers.has(name)) layers.set(name, Object.assign({ name, polys: [], texts: [], fills: [] }, def || LAYERS[name] || LAYERS.MB_LABELS));
       return layers.get(name);
     };
     const lineMap = new Map(base.lines.filter((l) => l.pts && l.pts.length).map((l) => [l.no, l]));
@@ -123,22 +162,37 @@
     const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
     for (const e of res.entries) if (e.status !== 'error' && e.type === 'PIPE') for (const pc of e.pieces) push(allPipeIv, pc.line, [pc.a, pc.b]);
     const LB = layer('MB_LABELS');
+    const roadKinds = new Map();
     for (const e of used) {
       const isPipe = e.type === 'PIPE';
-      const base = isPipe ? 'MB_PIPE_LAID' : 'MB_ROAD_REST';
+      const kind = isPipe ? null : MB.roadKind(e.roadType);
+      let base, def;
+      if (isPipe) { base = 'MB_PIPE_LAID'; def = LAYERS.MB_PIPE_LAID; }
+      else if (o.roadByType) {
+        base = `MB_ROAD_${kind.key}`;
+        def = Object.assign({}, ROAD_STYLE[kind.key], { title: `सड़क मरम्मत: ${kind.title}`, en: `Road restoration: ${kind.en}`, kind: kind.key });
+        roadKinds.set(kind.key, def);
+      } else { base = 'MB_ROAD_REST'; def = Object.assign({}, LAYERS.MB_ROAD_REST, { pattern: 'none' }); }
       const lname = o.byBill && e.bill ? `${base}_${e.bill.replace(/[^A-Za-z0-9_-]+/g, '_')}` : base;
-      const L = layer(lname, LAYERS[base]);
+      const L = layer(lname, def);
       e.pieces.forEach((pc, k) => {
         const g = geomPiece(pc.line, pc.a, pc.b);
         if (!g || g.length < 2) return;
-        const pts = isPipe ? g : offset(g, -o.roadOffset);
-        L.polys.push(pts);
+        let labelPts = g;
+        if (isPipe) L.polys.push(g);
+        else {
+          const w = Math.max(e.width || 0, o.minBand);
+          const band = roadBand(g, o.roadOffset, o.roadOffset + w, def.pattern);
+          L.polys.push(band.outline, ...band.hatch);
+          L.fills.push(band.outline);
+          labelPts = band.outer;
+        }
         push(isPipe ? pipeIv : roadIv, pc.line, [pc.a, pc.b]);
         if (o.labels && k === 0) {
           const t = isPipe
             ? `${refOf(e)} ${(e.measured ?? 0).toFixed(1)}m ${shortDate(e.date)}`.trim()
             : `${refOf(e)} ${e.roadType || 'ROAD'} ${(e.measured ?? 0).toFixed(1)}m${e.width ? ' x ' + e.width + 'm' : ''}`;
-          LB.texts.push(midLabel(isPipe ? g : pts, t, o.textH, isPipe ? 1 : -1));
+          LB.texts.push(midLabel(labelPts, t, o.textH, isPipe ? 1 : -1));
         }
       });
     }
@@ -151,7 +205,7 @@
     }
     for (const [no, iv] of roadIv) {
       const laid = allPipeIv.get(no) || [];
-      for (const a of iv) for (const [x, y] of minus(a, laid)) { const g = geomPiece(no, x, y); if (g) { W.polys.push(offset(g, -o.roadOffset)); roadNoPipe += y - x; } }
+      for (const a of iv) for (const [x, y] of minus(a, laid)) { const g = geomPiece(no, x, y); if (g) { W.polys.push(offset(g, -o.roadOffset / 2)); roadNoPipe += y - x; } }
     }
     for (const s of res.lines.values()) {
       if (!s.over) continue;
@@ -171,17 +225,17 @@
     const byDia = {}, byRoad = {};
     for (const e of used) {
       if (e.type === 'PIPE') { laid += e.measured || 0; for (const pc of e.pieces) { const d = e.dia || (lineMap.get(pc.line) || {}).dia || '?'; byDia[d] = (byDia[d] || 0) + pc.paid; } }
-      else { road += e.measured || 0; area += e.area || 0; const t = e.roadType || '?'; const r = byRoad[t] || (byRoad[t] = { len: 0, area: 0 }); r.len += e.measured || 0; r.area += e.area || 0; }
+      else { road += e.measured || 0; area += e.area || 0; const t = MB.roadKind(e.roadType).title; const r = byRoad[t] || (byRoad[t] = { len: 0, area: 0 }); r.len += e.measured || 0; r.area += e.area || 0; }
     }
     const design = [...lineMap.values()].reduce((s, l) => s + measureLen(l), 0);
     let laidUnion = 0;
     for (const [no, iv] of pipeIv) { const l = lineMap.get(no); laidUnion += Math.min(MB.union(iv).reduce((s, x) => s + x[1] - x[0], 0), measureLen(l)); }
     return {
-      layers, bounds: { x0, y0, x1, y1 },
+      layers, bounds: { x0, y0, x1, y1 }, roadKinds,
       summary: { design, laidUnion, laidPaid: laid, road, area, byDia, byRoad, entries: used.length, bills: want ? [...want] : null, dbl, roadNoPipe, over },
       opts: o
     };
   }
 
-  return { build, offset, midLabel, intervalsWithCount, minus, LAYERS };
+  return { build, offset, midLabel, intervalsWithCount, minus, roadBand, frameAt, LAYERS, ROAD_STYLE };
 });

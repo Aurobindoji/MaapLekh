@@ -24,10 +24,14 @@ module.exports = function (test, near, ctx) {
   test('marks: pipe on the line, road offset beside it, warnings for double measure and road without pipe', async () => {
     const { base, res } = await setup();
     const m = Marks.build(base, res, { roadOffset: 2, textH: 1 });
-    const P = m.layers.get('MB_PIPE_LAID'), R = m.layers.get('MB_ROAD_REST'), W = m.layers.get('MB_WARNING');
+    const P = m.layers.get('MB_PIPE_LAID'), R = m.layers.get('MB_ROAD_CC'), W = m.layers.get('MB_WARNING');
     assert.strictEqual(P.polys.length, 3);
     assert.deepStrictEqual(P.polys[0].map((p) => [p.x, p.y]), [[0, 0], [60, 0]]); // P-1 runs J-1 (0,0) -> J-2 (100,0)
-    assert.deepStrictEqual(R.polys[0].map((p) => [p.x, p.y]), [[40, -2], [90, -2]]); // right of travel
+    // band right of travel, from 2 m to 2 + max(width 1.2, min band 1.5) m; CC hatch across it every 1.5 m
+    assert.deepStrictEqual(R.polys[0].map((p) => [p.x, p.y]), [[40, -2], [90, -2], [90, -3.5], [40, -3.5], [40, -2]]);
+    assert.strictEqual(R.fills.length, 1);
+    assert.strictEqual(R.polys.length - 1, 33);
+    assert.deepStrictEqual(R.polys[1].map((p) => [p.x, p.y]), [[40.75, -2], [40.75, -3.5]]);
     near(m.summary.dbl, 10); near(m.summary.roadNoPipe, 10);
     assert.strictEqual(W.polys.length, 2);
     near(m.summary.laidPaid, 60 + 30 + 113.14, 1e-6);
@@ -54,10 +58,39 @@ module.exports = function (test, near, ctx) {
     assert.ok(txt.includes('AC1009') && txt.includes('\\U+0938')); // Hindi as \U+ escapes
     const p = Dxf.parseDXF(txt);
     const names = p.layers.map((l) => l.name).sort();
-    for (const n of ['DESIGN', 'MB_PIPE_LAID', 'MB_ROAD_REST', 'MB_WARNING', 'MB_LABELS', 'MB_LEGEND']) assert.ok(names.includes(n), n + ' in ' + names);
+    for (const n of ['DESIGN', 'MB_PIPE_LAID', 'MB_ROAD_CC', 'MB_WARNING', 'MB_LABELS', 'MB_LEGEND']) assert.ok(names.includes(n), n + ' in ' + names);
     const laid = p.raw.lines.filter((l) => l.layer === 'MB_PIPE_LAID');
     assert.strictEqual(laid.length, 3 + 1); // three pieces + the legend sample
     assert.deepStrictEqual(laid[0].pts.map((q) => [q.x, q.y]), [[0, 0], [120, 0]]); // 60 m at unitScale 0.5
+  });
+
+  test('road kinds: each its own layer, colour and hatch; spellings grouped; one plain layer when asked', async () => {
+    const base = await ctx.base();
+    const res = MB.evaluate(base, [
+      E({ page: '1', type: 'PIPE', line: 'P-1', length: 100 }),
+      E({ page: '2', type: 'ROAD', line: 'P-1', chFrom: 0, chTo: 30, length: 30, roadType: 'C.C.', width: 3 }),
+      E({ page: '3', type: 'ROAD', line: 'P-1', chFrom: 30, chTo: 60, length: 30, roadType: 'cc road', width: 3 }),
+      E({ page: '4', type: 'ROAD', line: 'P-1', chFrom: 60, chTo: 90, length: 30, roadType: 'डामर', width: 2 }),
+      E({ page: '5', type: 'ROAD', line: 'P-1', chFrom: 90, chTo: 100, length: 10, roadType: 'Interlocking', width: 2 })
+    ]);
+    assert.deepStrictEqual(Object.keys(res.bills[0].roadByType).sort(), ['BT (डामर)', 'CC', 'Interlocking']);
+    assert.deepStrictEqual(res.bills[0].roadByType.CC, { len: 60, area: 180 });
+    const m = Marks.build(base, res, {});
+    assert.deepStrictEqual([...m.roadKinds.keys()].sort(), ['BT', 'CC', 'IL']);
+    const bt = m.layers.get('MB_ROAD_BT'), il = m.layers.get('MB_ROAD_IL');
+    assert.strictEqual(bt.aci, 32);
+    // BT: diagonals from the inner edge to the outer one, 2 m apart over 30 m -> 15
+    assert.strictEqual(bt.polys.length - 1, 15);
+    assert.deepStrictEqual(bt.polys[1].map((p) => [p.x, p.y]), [[60, -2], [62, -4]]);
+    // IL: both diagonals over 10 m -> 2 x 5
+    assert.strictEqual(il.polys.length - 1, 10);
+    const plain = Marks.build(base, res, { roadByType: false });
+    assert.ok(plain.layers.has('MB_ROAD_REST') && !plain.layers.has('MB_ROAD_CC'));
+    assert.strictEqual(plain.layers.get('MB_ROAD_REST').polys.length, 4); // outlines only, no hatch
+    const txt = DxfOut.write(m, {});
+    const back = Dxf.parseDXF(txt);
+    const aci = (n) => (back.layers.find((l) => l.name === n) || {}).layerColor;
+    assert.deepStrictEqual([aci('MB_ROAD_CC'), aci('MB_ROAD_BT'), aci('MB_ROAD_IL')], [30, 32, 1]);
   });
 
   test('pdf: one-page JPEG PDF is well formed', () => {

@@ -85,7 +85,7 @@
       ls.slice(0, 3000).map((s) => `<tr data-line="${esc(s.no)}"><td>${esc(s.no)}</td><td>${esc(s.from)}</td><td>${esc(s.to)}</td><td class="num">${esc(s.dia ?? '')}</td><td class="num">${f2(s.len)}</td><td class="num">${f2(s.laidLen)}</td><td class="num">${f2(s.balance)}</td>` +
         `<td><div class="bar" title="${s.pct.toFixed(1)} %"><i style="width:${s.pct.toFixed(1)}%"></i></div></td><td class="num" style="${s.over ? 'color:#dc2626;font-weight:600' : ''}">${f2(s.pipePaid)}</td><td class="num">${f2(s.roadLen)}</td><td class="num">${f2(s.roadArea)}</td></tr>`).join('') + `</tbody></table>`;
     $('mbTabBills').innerHTML = `<table><thead><tr><th>RA Bill</th><th>Entries</th><th>Pipe (Dia: m)</th><th>सड़क (प्रकार: m, m²)</th><th>Lock</th></tr></thead><tbody>` +
-      r.bills.map((b) => `<tr><td>${esc(b.bill)}</td><td class="num">${b.entries}</td><td class="note" style="color:inherit">${Object.entries(b.pipeByDia).map(([d, m]) => `${esc(d)}: ${f2(m)}`).join('<br>')}</td>` +
+      r.bills.map((b) => `<tr><td>${esc(b.bill)}</td><td class="num">${b.entries}</td><td class="note" style="color:inherit">${Object.entries(b.pipeByDia).map(([d, m]) => `${d === '?' ? 'Dia नहीं दिया' : esc(d)}: ${f2(m)}`).join('<br>')}</td>` +
         `<td class="note" style="color:inherit">${Object.entries(b.roadByType).map(([t, v]) => `${esc(t)}: ${f2(v.len)} m, ${f2(v.area)} m²`).join('<br>')}</td>` +
         `<td>${b.bill === '(बिल नहीं)' ? '' : `<input type="checkbox" data-lock="${esc(b.bill)}" ${locked.has(b.bill) ? 'checked' : ''}>`}</td></tr>`).join('') + `</tbody></table>` +
       `<div class="muted" style="padding:6px">Lock किए बिल की entries बदली / हटाई नहीं जा सकतीं।</div>`;
@@ -256,6 +256,7 @@
     return ML.Marks.build(S.base, M.res, {
       bills: chosenBills(), labels: $('outLabels').checked, jnLabels: $('outJn').checked, byBill: $('outByBill').checked,
       textH: Number($('outTextH').value) || 1.5, roadOffset: Number($('outOffset').value) || 2,
+      minBand: Number($('outBand').value) || 1.5, roadByType: $('outByType').checked,
       background: withBg && $('outBg').checked ? background() : null
     });
   }
@@ -269,7 +270,7 @@
         `Pipe measured (paid): ${s.laidPaid.toFixed(2)} m`, `Road restoration: ${s.road.toFixed(2)} m, ${s.area.toFixed(2)} sq m`]
       : [`बिल: ${bills}  ·  entries: ${s.entries}`, `Design लंबाई: ${km(s.design)} km`, `बिछी pipe (drawing पर): ${km(s.laidUnion)} km (${pct} %)`,
         `मापी pipe (भुगतान): ${s.laidPaid.toFixed(2)} m`, `सड़क मरम्मत: ${s.road.toFixed(2)} m, ${s.area.toFixed(2)} m²`];
-    for (const [d, m] of Object.entries(s.byDia)) L.push(`  Dia ${d}: ${m.toFixed(2)} m`);
+    for (const [d, m] of Object.entries(s.byDia)) L.push(`  Dia ${d === '?' ? (en ? 'not given' : 'नहीं दिया') : d}: ${m.toFixed(2)} m`);
     for (const [t, v] of Object.entries(s.byRoad)) L.push(`  ${en ? 'Road' : 'सड़क'} ${t}: ${v.len.toFixed(2)} m, ${v.area.toFixed(2)} ${en ? 'sq m' : 'm²'}`);
     if (s.dbl || s.roadNoPipe || s.over) L.push(en ? `Check: double ${s.dbl.toFixed(1)} m, road w/o pipe ${s.roadNoPipe.toFixed(1)} m, over-measured lines ${s.over}`
       : `जाँच: दोहरा माप ${s.dbl.toFixed(1)} m, बिना pipe सड़क ${s.roadNoPipe.toFixed(1)} m, अधिक माप वाली lines ${s.over}`);
@@ -303,13 +304,15 @@
     const stroke = (pts, col, wmm) => { c.strokeStyle = col; c.lineWidth = Math.max(1, wmm * mm); c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(X(p.x), Y(p.y)) : c.moveTo(X(p.x), Y(p.y)))); c.stroke(); };
     c.lineCap = 'round'; c.lineJoin = 'round';
     c.save(); c.beginPath(); c.rect(mapX, mapY, mapW, mapH); c.clip();
-    const order = ['BG', 'DESIGN', 'MB_ROAD_REST', 'MB_PIPE_LAID', 'MB_WARNING'];
-    const widths = { BG: 0.12, DESIGN: 0.3, MB_ROAD_REST: 0.7, MB_PIPE_LAID: 0.9, MB_WARNING: 0.6 };
+    const order = ['BG', 'DESIGN', 'MB_ROAD', 'MB_PIPE_LAID', 'MB_WARNING'];
+    const widths = { BG: 0.12, DESIGN: 0.3, MB_ROAD: 0.18, MB_PIPE_LAID: 0.9, MB_WARNING: 0.6 };
     const minTextPx = 1.3 * mm;
+    const fillPoly = (pts, col) => { c.fillStyle = col; c.globalAlpha = 0.3; c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(X(p.x), Y(p.y)) : c.moveTo(X(p.x), Y(p.y)))); c.closePath(); c.fill(); c.globalAlpha = 1; };
     for (const base of order) {
       for (const L of mk.layers.values()) {
         if (L.name !== base && !L.name.startsWith(base + '_')) continue;
         if (base === 'DESIGN' && L.name !== 'DESIGN') continue;
+        for (const f of L.fills || []) fillPoly(f, L.hex);
         for (const p of L.polys) stroke(p, L.hex, widths[base]);
       }
     }
@@ -337,9 +340,23 @@
     c.fillText(`बना: ${new Date().toISOString().slice(0, 10)} · MaapLekh`, tx, y); y += fs * 2.2;
     c.font = font(fs * 1.15, true); c.fillStyle = '#0f172a'; c.fillText('संकेत', tx, y); y += fs * 1.6;
     c.font = font(fs);
-    for (const name of ['MB_PIPE_LAID', 'MB_ROAD_REST', 'MB_WARNING', 'DESIGN'].concat(mk.layers.has('BG') ? ['BG'] : [])) {
-      const d = ML.Marks.LAYERS[name];
-      c.strokeStyle = d.hex; c.lineWidth = widths[name] * mm * 2; c.beginPath(); c.moveTo(tx, y - fs * 0.35); c.lineTo(tx + 14 * mm, y - fs * 0.35); c.stroke();
+    const items = [ML.Marks.LAYERS.MB_PIPE_LAID];
+    if (mk.roadKinds && mk.roadKinds.size) items.push(...mk.roadKinds.values());
+    else if (mk.layers.has('MB_ROAD_REST')) items.push(Object.assign({ pattern: 'none' }, ML.Marks.LAYERS.MB_ROAD_REST));
+    items.push(ML.Marks.LAYERS.MB_WARNING, ML.Marks.LAYERS.DESIGN);
+    if (mk.layers.has('BG')) items.push(ML.Marks.LAYERS.BG);
+    for (const d of items) {
+      if (d.pattern) {
+        // band sample with its hatch, drawn in sheet pixels
+        const yy = y - fs * 0.35, hw = 1.6 * mm;
+        const band = ML.Marks.roadBand([{ x: tx, y: yy }, { x: tx + 14 * mm, y: yy }], -hw, hw, d.pattern);
+        c.fillStyle = d.hex; c.globalAlpha = 0.3; c.beginPath(); band.outline.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.fill(); c.globalAlpha = 1;
+        c.strokeStyle = d.hex; c.lineWidth = 0.25 * mm;
+        for (const pl of [band.outline].concat(band.hatch)) { c.beginPath(); pl.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.stroke(); }
+      } else {
+        const wk = d === ML.Marks.LAYERS.MB_PIPE_LAID ? 0.9 : d === ML.Marks.LAYERS.MB_WARNING ? 0.6 : d === ML.Marks.LAYERS.DESIGN ? 0.3 : 0.15;
+        c.strokeStyle = d.hex; c.lineWidth = wk * mm * 2; c.beginPath(); c.moveTo(tx, y - fs * 0.35); c.lineTo(tx + 14 * mm, y - fs * 0.35); c.stroke();
+      }
       c.fillStyle = '#0f172a';
       const lines = wrap(d.title, panelW - 26 * mm);
       lines.forEach((ln, i) => c.fillText(ln, tx + 17 * mm, y + i * fs * 1.25));
@@ -409,7 +426,7 @@
       for (const pc of e.pieces) {
         const pts = piecePts(pc); if (!pts || pts.length < 2) continue;
         if (pc.type === 'PIPE') { ctx.strokeStyle = '#16a34a'; ctx.lineWidth = 4.5; strokeOffset(pts, 0); }
-        else { ctx.strokeStyle = '#f97316'; ctx.lineWidth = 3.5; strokeOffset(pts, 5); }
+        else { ctx.strokeStyle = (ML.Marks.ROAD_STYLE[ML.MB.roadKind(e.roadType).key] || ML.Marks.ROAD_STYLE.OTHER).hex; ctx.lineWidth = 3.5; strokeOffset(pts, 5); }
       }
     }
     const s = M.sel !== null && M.res.entries[M.sel];

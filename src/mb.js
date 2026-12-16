@@ -120,6 +120,22 @@
     return out;
   }
 
+  // ---------------- road kinds ----------------
+  // One name per kind however the MB writes it ("C.C.", "cc road", "सीसी" -> CC)
+  const ROAD_KINDS = [
+    { key: 'CC', re: /\bc\.?\s*c\b|cement|concrete|सीसी|सी\.?\s*सी|कंक्रीट/i, title: 'CC', en: 'CC (concrete)' },
+    { key: 'BT', re: /\bb\.?\s*t\b|bitu|bitum|asphalt|\btar\b|डामर|बीटी|तारकोल/i, title: 'BT (डामर)', en: 'BT (bitumen)' },
+    { key: 'IL', re: /interlock|paver|\btile|इंटरलॉक|इन्टरलॉक/i, title: 'Interlocking', en: 'Interlocking' },
+    { key: 'WBM', re: /\bwbm\b|water\s*bound|gitti|गिट्टी|metal/i, title: 'WBM (गिट्टी)', en: 'WBM' },
+    { key: 'BRICK', re: /kharanja|kharanjaa|brick|खड़ंजा|खडंजा|ईंट/i, title: 'खड़ंजा (ईंट)', en: 'Brick (kharanja)' }
+  ];
+  function roadKind(v) {
+    const s = String(v ?? '').trim();
+    if (!s) return { key: 'OTHER', title: 'अन्य / प्रकार नहीं', en: 'Other / not given' };
+    for (const k of ROAD_KINDS) if (k.re.test(s)) return k;
+    return { key: 'OTHER', title: 'अन्य', en: 'Other' };
+  }
+
   // ---------------- intervals ----------------
   function union(iv) {
     const s = iv.filter((x) => x[1] - x[0] > 1e-9).map((x) => [x[0], x[1]]).sort((a, b) => a[0] - b[0]);
@@ -320,7 +336,7 @@
         if (dias.size === 1) { const d = [...dias][0]; b.pipeByDia[d] = (b.pipeByDia[d] || 0) + e.measured; }
         else for (const pc of e.pieces) { const d = e.dia || lines.get(pc.line).dia || '?'; b.pipeByDia[d] = (b.pipeByDia[d] || 0) + pc.paid; }
       } else {
-        const t = e.roadType || '?';
+        const t = roadKind(e.roadType).title;
         const r = b.roadByType[t] || (b.roadByType[t] = { len: 0, area: 0 });
         r.len += e.measured; r.area += e.area || 0;
       }
@@ -343,5 +359,5 @@
     'From Jn (से)', 'To Jn (तक)', 'Chainage से (m)', 'Chainage तक (m)', 'लंबाई (Length, m)', 'Dia (mm)',
     'सड़क का प्रकार (Road type)', 'चौड़ाई (Width, m)', 'RA Bill', 'मापा (Measured by)', 'जाँचा (Checked by)', 'टिप्पणी (Remarks)'];
 
-  return { detect, toEntries, readMbFile, evaluate, union, typeOf, dateOf, junctionPath, lineIndex, TEMPLATE_HEADERS };
+  return { detect, toEntries, readMbFile, evaluate, union, typeOf, dateOf, junctionPath, lineIndex, roadKind, ROAD_KINDS, TEMPLATE_HEADERS };
 });

@@ -43,9 +43,17 @@
     legend.push({ text: { x: lx, y: ly, h: big * 1.4, rot: 0, text: info.title || 'MaapLekh - MB marking', left: true }, layer: 'MB_LEGEND' });
     ly -= big * 2.2;
     if (info.subtitle) { legend.push({ text: { x: lx, y: ly, h: big, rot: 0, text: info.subtitle, left: true }, layer: 'MB_LEGEND' }); ly -= big * 1.8; }
-    for (const name of ['MB_PIPE_LAID', 'MB_ROAD_REST', 'MB_WARNING', 'DESIGN']) {
-      const def = Marks.LAYERS[name];
-      legend.push({ poly: [{ x: lx, y: ly + big * 0.35 }, { x: lx + big * 4, y: ly + big * 0.35 }], layer: name });
+    const items = [['MB_PIPE_LAID', Marks.LAYERS.MB_PIPE_LAID]];
+    if (marks.roadKinds && marks.roadKinds.size) for (const [k, def] of marks.roadKinds) items.push([`MB_ROAD_${k}`, def]);
+    else if (marks.layers.has('MB_ROAD_REST')) items.push(['MB_ROAD_REST', Marks.LAYERS.MB_ROAD_REST]);
+    items.push(['MB_WARNING', Marks.LAYERS.MB_WARNING], ['DESIGN', Marks.LAYERS.DESIGN]);
+    for (const [name, def] of items) {
+      if (/^MB_ROAD_/.test(name) && def.pattern) {
+        const sample = [{ x: lx, y: ly + big * 0.35 }, { x: lx + big * 4, y: ly + big * 0.35 }];
+        const band = Marks.roadBand(sample, -big * 0.35, big * 0.35, def.pattern);
+        legend.push({ poly: band.outline, layer: name });
+        for (const h of band.hatch) legend.push({ poly: h, layer: name });
+      } else legend.push({ poly: [{ x: lx, y: ly + big * 0.35 }, { x: lx + big * 4, y: ly + big * 0.35 }], layer: name });
       legend.push({ text: { x: lx + big * 5, y: ly, h: big, rot: 0, text: def.en, left: true }, layer: 'MB_LEGEND' });
       ly -= big * 1.7;
     }
@@ -67,7 +75,7 @@
     const names = new Set(L.map((x) => x.name).concat(['MB_LEGEND']));
     g(0, 'TABLE'); g(2, 'LAYER'); g(70, names.size);
     for (const n of names) {
-      const def = marks.layers.get(n) || Marks.LAYERS[n] || { aci: 7 };
+      const def = marks.layers.get(n) || Marks.LAYERS[n] || (marks.roadKinds && marks.roadKinds.get(n.replace(/^MB_ROAD_/, ''))) || { aci: 7 };
       g(0, 'LAYER'); g(2, n); g(70, 0); g(62, def.aci || 7); g(6, 'CONTINUOUS');
     }
     g(0, 'ENDTAB');
