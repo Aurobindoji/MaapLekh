@@ -8,7 +8,47 @@
   const NUMS = new Set(['chFrom', 'chTo', 'length', 'dia', 'width']);
   const LABELS = new Set(['line', 'fromJn', 'toJn']);
 
-  const M = { entries: [], lockedBills: [], res: null, sel: null, editing: null, tab: 'entries' };
+  const M = { entries: [], lockedBills: [], res: null, sel: null, editing: null, tab: 'entries', pin: null, audit: [], pinOk: false, pinFails: 0, pinBlockUntil: 0 };
+
+  // ---------------- PIN for locked bills ----------------
+  function askPin(title, note) {
+    return new Promise((resolve) => {
+      const dlg = $('pinDlg'), inp = $('pinInput');
+      $('pinTitle').textContent = title; $('pinNote').textContent = note || ''; $('pinMsg').textContent = '';
+      inp.value = ''; dlg.hidden = false; setTimeout(() => inp.focus(), 30);
+      const done = (v) => { dlg.hidden = true; $('pinOk').onclick = $('pinCancel').onclick = inp.onkeydown = null; resolve(v); };
+      $('pinOk').onclick = () => { if (!ML.Pin.valid(inp.value)) { $('pinMsg').textContent = 'ठीक 4 अंक लिखें'; inp.focus(); return; } done(inp.value); };
+      $('pinCancel').onclick = () => done(null);
+      inp.onkeydown = (ev) => { if (ev.key === 'Enter') $('pinOk').onclick(); if (ev.key === 'Escape') done(null); };
+    });
+  }
+  async function setPinFlow(why) {
+    const a = await askPin('नया PIN बनाएँ', `${why || ''} Lock किए बिलों को बदलने के लिए यह 4 अंकों का PIN लगेगा। इसे याद रखें — भूलने पर वापस नहीं मिलता।`);
+    if (a === null) return false;
+    const b = await askPin('PIN फिर से लिखें', 'पक्का करने के लिए वही PIN दोबारा।');
+    if (b === null) return false;
+    if (a !== b) { UI.toast('दोनों PIN अलग थे — PIN नहीं बना', true); return false; }
+    M.pin = ML.Pin.make(a);
+    M.audit.push({ at: new Date().toISOString(), action: 'PIN बनाया / बदला' });
+    UI.toast('PIN बन गया');
+    return true;
+  }
+  async function verifyPin(title) {
+    if (!M.pin) return setPinFlow('पहले PIN बनाना होगा।');
+    const wait = Math.ceil((M.pinBlockUntil - Date.now()) / 1000);
+    if (wait > 0) { UI.toast(`बहुत बार गलत PIN — ${wait} सेकंड बाद फिर कोशिश करें`, true); return false; }
+    const pin = await askPin(title, 'Lock किए बिल की entries बदलने के लिए PIN।');
+    if (pin === null) return false;
+    if (ML.Pin.check(pin, M.pin)) { M.pinFails = 0; return true; }
+    M.pinFails++;
+    const b = ML.Pin.backoff(M.pinFails);
+    if (b) M.pinBlockUntil = Date.now() + b * 1000;
+    M.audit.push({ at: new Date().toISOString(), action: 'गलत PIN' });
+    UI.toast(b ? `गलत PIN — ${b} सेकंड तक रुकें` : 'गलत PIN', true);
+    return false;
+  }
+  const summary = (e) => e ? `${[e.mb, e.page, e.item].filter(Boolean).join('/')} ${e.type || ''} ${e.line || (e.fromJn + '→' + e.toJn)} ${e.chFrom !== null && e.chFrom !== undefined ? e.chFrom + '–' + e.chTo + ' m ' : ''}${e.length ?? ''}${e.length !== null && e.length !== undefined ? ' m' : ''}${e.width ? ' ×' + e.width : ''} ${e.bill || ''}`.replace(/\s+/g, ' ').trim() : '';
+  function logPin(action, bill, before, after) { M.audit.push({ at: new Date().toISOString(), action, bill, before: summary(before), after: summary(after) }); }
 
   // ---------------- mode switch ----------------
   function setMode(mode) {
@@ -88,7 +128,10 @@
       ML.MB.billOrder(r.bills.map((b) => b.bill)).map((nm) => r.bills.find((b) => b.bill === nm)).map((b) => `<tr><td>${esc(b.bill)}${b.bill === ML.MB.NOBILL ? '' : `<div class="row wrap" style="margin:4px 0 0"><button class="btn small" data-pack="xlsx" data-bill="${esc(b.bill)}">Abstract</button><button class="btn small" data-pack="pdf" data-bill="${esc(b.bill)}">Drawing</button></div>`}</td><td class="num">${b.entries}</td><td class="note" style="color:inherit">${Object.entries(b.pipeByDia).map(([d, m]) => `${d === '?' ? 'Dia नहीं दिया' : esc(d)}: ${f2(m)}`).join('<br>')}</td>` +
         `<td class="note" style="color:inherit">${Object.entries(b.roadByType).map(([t, v]) => `${esc(t)}: ${f2(v.len)} m, ${f2(v.area)} m²`).join('<br>')}</td>` +
         `<td>${b.bill === '(बिल नहीं)' ? '' : `<input type="checkbox" data-lock="${esc(b.bill)}" ${locked.has(b.bill) ? 'checked' : ''}>`}</td></tr>`).join('') + `</tbody></table>` +
-      `<div class="muted" style="padding:6px">Lock किए बिल की entries बदली / हटाई नहीं जा सकतीं।</div>`;
+      `<div class="muted" style="padding:6px">Lock किए बिल की entries बदलने, हटाने या उनमें जोड़ने और lock हटाने के लिए 4 अंकों का PIN लगता है।
+        <button class="btn small" data-pinact="change">${M.pin ? 'PIN बदलें' : 'PIN बनाएँ'}</button></div>` +
+      (M.audit.length ? `<details style="padding:0 6px 6px"><summary>PIN / lock का ब्योरा (${M.audit.length})</summary><table><tbody>` +
+        M.audit.slice().reverse().slice(0, 200).map((a) => `<tr><td>${esc(a.at.slice(0, 16).replace('T', ' '))}</td><td>${esc(a.action)}</td><td>${esc(a.bill || '')}</td><td class="note">${esc([a.before, a.after].filter(Boolean).join(' → '))}</td></tr>`).join('') + `</tbody></table></details>` : '');
   }
   $('mbTabEntries').addEventListener('click', (ev) => {
     const tr = ev.target.closest('tr[data-i]'); if (!tr) return;
@@ -103,11 +146,22 @@
     const l = S.base.lines.find((x) => x.no === tr.dataset.line);
     if (l && l.pts) { const xs = l.pts.map((p) => p.x), ys = l.pts.map((p) => p.y); UI.fitBox(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), 0.4); }
   });
-  $('mbTabBills').addEventListener('change', (ev) => {
+  $('mbTabBills').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button[data-pinact]'); if (!b) return;
+    if (M.pin && !(await verifyPin('पुराना PIN'))) return;
+    if (await setPinFlow('')) renderTables();
+  });
+  $('mbTabBills').addEventListener('change', async (ev) => {
     const b = ev.target.dataset && ev.target.dataset.lock;
     if (!b) return;
-    const set = new Set(M.lockedBills);
-    if (ev.target.checked) set.add(b); else if (confirm(`${b} का lock हटाएँ? उसकी entries फिर बदली जा सकेंगी।`)) set.delete(b); else { ev.target.checked = true; return; }
+    const box = ev.target, set = new Set(M.lockedBills);
+    if (box.checked) {
+      if (!M.pin && !(await setPinFlow(`${b} lock करने से पहले PIN बनाएँ।`))) { box.checked = false; return; }
+      set.add(b); logPin('lock', b); UI.toast(`${b} lock हुआ`);
+    } else {
+      if (!(await verifyPin(`${b} का lock हटाने के लिए PIN`))) { box.checked = true; return; }
+      set.delete(b); logPin('lock हटाया', b); UI.toast(`${b} का lock हटाया`);
+    }
     M.lockedBills = [...set];
     renderTables();
   });
@@ -131,16 +185,20 @@
     $('mbBills').innerHTML = [...new Set(M.entries.map((e) => e.bill).filter(Boolean))].map((b) => `<option value="${esc(b)}">`).join('');
   }
   const field = (k) => document.querySelector(`#mbForm [data-f="${k}"]`);
-  function openForm(i) {
+  async function openForm(i) {
     if (!S.base) { UI.toast('पहले base चाहिए', true); return; }
     const e = i === null ? null : M.entries[i];
-    if (e && M.lockedBills.includes(e.bill)) { UI.toast(`${e.bill} lock है — यह entry नहीं बदल सकती`, true); return; }
+    M.pinOk = false;
+    if (e && M.lockedBills.includes(e.bill)) {
+      if (!(await verifyPin(`${e.bill} lock है — बदलने के लिए PIN`))) return;
+      M.pinOk = true;
+    }
     M.editing = i;
     const last = M.entries[M.entries.length - 1] || {};
     const v = e || { mb: last.mb || '', page: last.page || '', date: last.date || new Date().toISOString().slice(0, 10), type: 'PIPE', bill: last.bill || '' };
     for (const k of FIELDS) { const el = field(k); el.value = v[k] === null || v[k] === undefined ? '' : v[k]; }
     if (!e && last.item && /^\d+$/.test(last.item)) field('item').value = String(Number(last.item) + 1);
-    $('mbFormTitle').textContent = e ? `Entry बदलें (${refOf(e) || 'पंक्ति ' + (i + 1)})` : 'नई entry';
+    $('mbFormTitle').textContent = (e ? `Entry बदलें (${refOf(e) || 'पंक्ति ' + (i + 1)})` : 'नई entry') + (M.pinOk ? ' 🔓 PIN से' : '');
     $('mbDelete').hidden = !e;
     showRoad();
     $('mbForm').hidden = false;
@@ -149,8 +207,8 @@
   function showRoad() { document.querySelectorAll('#mbForm .road').forEach((x) => { x.style.opacity = field('type').value === 'ROAD' ? 1 : 0.45; }); }
   field('type').addEventListener('change', showRoad);
   $('mbNew').addEventListener('click', () => openForm(null));
-  $('mbCancel').addEventListener('click', () => { $('mbForm').hidden = true; M.editing = null; });
-  $('mbSave').addEventListener('click', () => {
+  $('mbCancel').addEventListener('click', () => { $('mbForm').hidden = true; M.editing = null; M.pinOk = false; });
+  $('mbSave').addEventListener('click', async () => {
     const e = {};
     for (const k of FIELDS) {
       const raw = field(k).value;
@@ -159,21 +217,32 @@
     e.typeRaw = e.type;
     if (!e.line && !(e.fromJn && e.toJn)) { UI.toast('Line No, या From Jn और To Jn दोनों दें', true); return; }
     if (e.length === null && (e.chFrom === null || e.chTo === null) && e.line) { UI.toast('लंबाई या chainage (से और तक) दें', true); return; }
-    if (M.lockedBills.includes(e.bill) && (M.editing === null || M.entries[M.editing].bill !== e.bill)) { UI.toast(`${e.bill} lock है — उसमें नई entry नहीं`, true); return; }
-    e.row = M.editing === null ? null : M.entries[M.editing].row;
+    const old = M.editing === null ? null : M.entries[M.editing];
+    const touchesLock = M.lockedBills.includes(e.bill) || (old && M.lockedBills.includes(old.bill));
+    if (touchesLock && !M.pinOk) {
+      if (!(await verifyPin(`${M.lockedBills.includes(e.bill) ? e.bill : old.bill} lock है — इसमें entry के लिए PIN`))) return;
+      M.pinOk = true;
+    }
+    e.row = old ? old.row : null;
+    if (touchesLock) logPin(old ? 'entry बदली' : 'entry जोड़ी', M.lockedBills.includes(e.bill) ? e.bill : old.bill, old, e);
     if (M.editing === null) M.entries.push(e); else M.entries[M.editing] = e;
     const idx = M.editing === null ? M.entries.length - 1 : M.editing;
-    $('mbForm').hidden = true; M.editing = null;
+    $('mbForm').hidden = true; M.editing = null; M.pinOk = false;
     refresh();
     selectEntry(idx, true);
     const got = M.res.entries[idx];
     UI.toast(got.status === 'ok' ? 'Entry सहेजी' : `Entry सहेजी — ${got.msgs[0].msg}`, got.status === 'error');
   });
-  $('mbDelete').addEventListener('click', () => {
+  $('mbDelete').addEventListener('click', async () => {
     const i = M.editing;
     if (i === null || !confirm('यह entry हटाएँ?')) return;
+    const old = M.entries[i];
+    if (M.lockedBills.includes(old.bill)) {
+      if (!M.pinOk && !(await verifyPin(`${old.bill} lock है — हटाने के लिए PIN`))) return;
+      logPin('entry हटाई', old.bill, old, null);
+    }
     M.entries.splice(i, 1);
-    $('mbForm').hidden = true; M.editing = null; M.sel = null;
+    $('mbForm').hidden = true; M.editing = null; M.sel = null; M.pinOk = false;
     refresh();
   });
 
@@ -228,7 +297,8 @@
       for (const [d, m] of Object.entries(b.pipeByDia)) bRows.push([b.bill, 'PIPE', d, +m.toFixed(2), ''].map(safe));
       for (const [t, v] of Object.entries(b.roadByType)) bRows.push([b.bill, 'ROAD', t, +v.len.toFixed(2), +v.area.toFixed(2)].map(safe));
     }
-    const bytes = WL.Xlsx.buildWorkbook([{ name: 'Entries', rows: eRows }, { name: 'Line प्रगति', rows: lRows }, { name: 'RA Bill', rows: bRows }]);
+    const aRows = [{ cells: ['समय', 'काम', 'बिल', 'पहले', 'बाद में'], style: 1 }].concat(M.audit.map((x) => [x.at.replace('T', ' ').slice(0, 19), x.action, x.bill || '', x.before || '', x.after || ''].map(safe)));
+    const bytes = WL.Xlsx.buildWorkbook([{ name: 'Entries', rows: eRows }, { name: 'Line प्रगति', rows: lRows }, { name: 'RA Bill', rows: bRows }, { name: 'PIN-lock ब्योरा', rows: aRows }]);
     UI.download(`${UI.stem()}-MB-progress.xlsx`, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   });
   $('mbSaveProject').addEventListener('click', () => $('saveBase').click());
@@ -438,10 +508,11 @@
   window.MLMB = M;
 
   // ---------------- save / open with the base ----------------
-  UI.hooks.serialize = () => (M.entries.length || M.lockedBills.length ? { version: 1, entries: M.entries.map((e) => { const o = {}; for (const k of FIELDS.concat(['typeRaw', 'row'])) o[k] = e[k] ?? null; return o; }), lockedBills: M.lockedBills, overTolPct: Number($('mbTol').value) || 3 } : null);
+  UI.hooks.serialize = () => (M.entries.length || M.lockedBills.length ? { version: 1, entries: M.entries.map((e) => { const o = {}; for (const k of FIELDS.concat(['typeRaw', 'row'])) o[k] = e[k] ?? null; return o; }), lockedBills: M.lockedBills, pin: M.pin, audit: M.audit, overTolPct: Number($('mbTol').value) || 3 } : null);
   UI.hooks.open = (doc) => {
     M.entries = (doc.mb && doc.mb.entries) || [];
     M.lockedBills = (doc.mb && doc.mb.lockedBills) || [];
+    M.pin = (doc.mb && doc.mb.pin) || null; M.audit = (doc.mb && doc.mb.audit) || []; M.pinFails = 0; M.pinBlockUntil = 0;
     if (doc.mb && doc.mb.overTolPct) $('mbTol').value = doc.mb.overTolPct;
     M.sel = null;
     if (M.entries.length) setMode('mb'); else refresh();

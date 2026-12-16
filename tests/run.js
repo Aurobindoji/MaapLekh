@@ -251,6 +251,18 @@ test('short pipe: a junction label nearer a break mid-pipe moves to the true end
   assert.ok(base.lines.every((l) => l.status === 'ok'), JSON.stringify(base.lines.map((l) => [l.no, l.status, l.notes])));
 });
 
+test('pin: SHA-256 equals Node crypto; PIN salted, checked, only 4 digits; wait grows after 3 wrong tries', () => {
+  const Pin = require('../src/pin.js');
+  const crypto = require('crypto');
+  for (const t of ['', 'abc', 'माप लेख 1234', 'x'.repeat(200)]) assert.strictEqual(Pin.sha256(t), crypto.createHash('sha256').update(t).digest('hex'));
+  const a = Pin.make('0482'), b = Pin.make('0482');
+  assert.notStrictEqual(a.hash, b.hash); // own salt each time
+  assert.ok(!JSON.stringify(a).includes('0482'));
+  assert.ok(Pin.check('0482', a) && !Pin.check('0483', a) && !Pin.check('482', a) && !Pin.check('04821', a));
+  assert.throws(() => Pin.make('12a4'));
+  assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 12].map(Pin.backoff), [0, 0, 0, 30, 60, 120, 900]);
+});
+
 test('vendored WaterLite files are byte-for-byte the recorded ones', () => {
   const crypto = require('crypto');
   const want = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'vendor_sha256.json'), 'utf8'));

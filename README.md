@@ -62,6 +62,15 @@
   MB_PIPE_PREV / MB_ROAD_PREV), दाईं ओर उस बिल का abstract। कागज़ और विकल्प "अंकित drawing" वाले ही।
 - गलत (error) entries किसी बिल में नहीं गिनी जातीं।
 
+## बिल lock और 4 अंकों का PIN
+- पहली बार कोई बिल lock करने पर 4 अंकों का PIN बनता है (दो बार लिखकर)। Lock किए बिल की entry बदलने, हटाने,
+  उसमें नई entry जोड़ने और बिल का lock हटाने के लिए यही PIN लगता है। "PIN बदलें" पुराना PIN माँगता है।
+- लगातार 3 गलत PIN के बाद 30 सेकंड रुकना पड़ता है, हर अगली गलती पर दोगुना (अधिकतम 15 मिनट)।
+- Project file में PIN नहीं, उसका salt वाला hash (SHA-256) रहता है। PIN भूलने पर वापस नहीं मिलता।
+- हर lock, lock हटाना, PIN से बदली / जोड़ी / हटाई entry ("पहले → बाद में") और गलत PIN "PIN / lock का ब्योरा" में
+  दर्ज होते हैं, project में सहेजे जाते हैं और Excel export की "PIN-lock ब्योरा" sheet में आते हैं।
+- यह गलती से या यूँ ही बदलाव रोकने के लिए है; project की JSON file हाथ से बदलने वाला इसे हटा सकता है।
+
 ## Files
 - `src/geom.js` — polyline लंबाई, दूरी, chainage, substring (पड़ाव 3 का अंकन इसी पर)
 - `src/tables.js` — CSV / TSV / xlsx पढ़ना, शीर्षक पहचान, Label को एक रूप में लाना (P 023 → P-23)
@@ -69,6 +78,7 @@
 - `src/mb.js` — MB entries: पढ़ना, chainage पर रखना, जाँच, प्रगति, RA Bill
 - `src/ui_mb.js` — MB और अंकित drawing वाला page भाग
 - `src/marks.js` — अंकन: layers, labels, चेतावनी वाले हिस्से, सारांश
+- `src/pin.js` — PIN: SHA-256 (salt), जाँच, गलत PIN पर रुकावट
 - `src/dxf_out.js`, `src/pdf_out.js` — DXF (R12) और एक पन्ने की PDF
 - `src/ui.js`, `index.html`, `styles/app.css` — page
 - `vendor/waterlite/` — WaterLite (MIT) के DXF / PDF parser, एक fix के साथ (VENDORED.md)
