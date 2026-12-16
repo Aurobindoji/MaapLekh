@@ -98,15 +98,23 @@
     // Pipe layers named by size (PIPE99, PIPE200 ...) are the network; then other "pipe" names; else the parser's guess
     const sized = layers.filter((l) => /^pipe[\s_-]*\d+/i.test(l.name));
     const named = layers.filter((l) => /pipe/i.test(l.name) && l.suggestedRole === 'pipe');
-    const pick = new Set((sized.length ? sized : named.length ? named : layers.filter((l) => l.suggestedRole === 'pipe')).map((l) => l.name));
+    // no pipe names (a PDF split by colour): the layers the pipe labels sit next to
+    let guessNote = '';
+    let pickList = sized.length ? sized.map((l) => l.name) : named.length ? named.map((l) => l.name) : null;
+    if (!pickList) {
+      const gl = ML.Linker.guessPipeLayers(p);
+      if (gl && gl.pick.length) { pickList = gl.pick; guessNote = `Pipe layers: वे layers जिनके पास pipe labels हैं (${gl.labels} labels में से ${gl.ranked.filter(([n]) => gl.pick.includes(n)).reduce((x, y) => x + y[1], 0)})`; }
+      else pickList = layers.filter((l) => l.suggestedRole === 'pipe').map((l) => l.name);
+    }
+    const pick = new Set(pickList);
     layers.sort((a, b) => pick.has(b.name) - pick.has(a.name) || b.lines - a.lines);
     for (const l of layers) {
       const col = WL.DxfParser.aciToHex ? WL.DxfParser.aciToHex(l.layerColor ?? (l.colors && l.colors[0] ? l.colors[0].aci : 7)) : '#888';
       list.insertAdjacentHTML('beforeend', `<label><input type="checkbox" data-layer="${esc(l.name)}" ${pick.has(l.name) ? 'checked' : ''}><i style="background:${esc(col)}"></i>${esc(l.name)}<span class="cnt">${l.lines}</span></label>`);
     }
     $('unitScale').value = p.suggestedScale || 1;
+    $('netInfo').textContent = guessNote;
     $('layerBox').hidden = false;
-    $('netInfo').textContent = '';
     $('runLink').disabled = true;
     renderAll();
   }
@@ -116,6 +124,7 @@
     if (!pipeLayers.length) { toast('कम से कम एक pipe layer चुनें', true); return; }
     S.unitScale = Number($('unitScale').value) || 1;
     S.network = WL.DxfParser.buildNetworkFromDXF(S.parsed, { pipeLayers, unitScale: S.unitScale });
+    makeBackground(pipeLayers);
     setDirty(true);
     if (!S.network || !S.network.ok) { toast('Network नहीं बन सका', true); S.network = null; return; }
     const L = S.network.links.reduce((s, l) => s + ML.Geom.length(l.pts), 0);
@@ -318,7 +327,7 @@
       if (!doc || doc.app !== 'MaapLekh' || (doc.kind !== 'base' && doc.kind !== 'project') || !doc.base || !doc.network) throw new Error('यह MaapLekh की base / project file नहीं');
       S.fileName = doc.drawing && doc.drawing.name || f.name;
       S.network = doc.network; S.base = doc.base; S.unitScale = doc.drawing.unitScale || 1;
-      S.parsed = null; S.sel = null;
+      S.parsed = null; S.sel = null; S.bg = null;
       S.tableSrc = {}; if (doc.tables.pipe) S.tableSrc.pipe = doc.tables.pipe; if (doc.tables.junction) S.tableSrc.junction = doc.tables.junction;
       $('drawingInfo').innerHTML = `<b>${esc(S.fileName)}</b> — सहेजी base से खोली (${esc(doc.saved || '')})`;
       $('layerBox').hidden = true; showTables();
@@ -377,6 +386,8 @@
     const lineOfLink = new Map();
     if (b) for (const l of b.lines) for (const id of l.linkIds || []) lineOfLink.set(id, l);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // the drawing's other lines and its own texts, faint (only while the drawing is open in this session)
+    drawBackground(w, h);
     // drawing links not in any line
     ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.4;
     for (const l of S.network.links) { if (lineOfLink.has(l.id)) continue; path(l.pts); ctx.stroke(); }
@@ -425,6 +436,45 @@
           ctx.fillText(t, sx(m.x), sy(m.y) + 4);
         }
       }
+    }
+  }
+
+  // ---------------- drawing background: other lines + texts ----------------
+  function makeBackground(pipeLayers) {
+    S.bg = null;
+    if (!S.parsed || !S.parsed.raw) return;
+    const k = S.unitScale || 1, pipe = new Set(pipeLayers);
+    const lines = [];
+    for (const l of S.parsed.raw.lines || []) {
+      if (pipe.has(l.layer) || !l.pts || l.pts.length < 2) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      const pts = l.pts.map((q) => { const x = q.x * k, y = q.y * k; if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; return { x, y }; });
+      lines.push({ pts, x0, y0, x1, y1 });
+    }
+    const texts = (S.parsed.raw.texts || []).filter((t) => String(t.text || '').trim()).map((t) => ({ x: t.x * k, y: t.y * k, h: (t.height || 0) * k, rot: t.rotation || 0, text: String(t.text).trim() }));
+    // texts without a height (many PDFs): take 1/3 of the usual gap between a junction label and its junction
+    const hs = texts.map((t) => t.h).filter((x) => x > 0).sort((a, b) => a - b);
+    const hDefault = hs.length ? hs[hs.length >> 1] : 1.6;
+    for (const t of texts) if (!(t.h > 0)) t.h = hDefault;
+    S.bg = { lines, texts };
+  }
+  function drawBackground(w, h) {
+    if (!S.bg || !$('showLabels').checked) return;
+    const vx0 = wx(0), vx1 = wx(w), vy0 = wy(h), vy1 = wy(0);
+    ctx.strokeStyle = '#e5e7eb'; ctx.lineWidth = 1;
+    let n = 0;
+    for (const l of S.bg.lines) {
+      if (l.x1 < vx0 || l.x0 > vx1 || l.y1 < vy0 || l.y0 > vy1) continue;
+      path(l.pts); ctx.stroke();
+      if (++n > 40000) break;
+    }
+    const vis = S.bg.texts.filter((t) => t.x >= vx0 && t.x <= vx1 && t.y >= vy0 && t.y <= vy1);
+    const px = (t) => Math.max(8, Math.min(18, t.h * S.view.k));
+    if (!vis.length || vis.length > 1500 || (vis[0].h * S.view.k) < 4) return; // zoom in to read them
+    ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    for (const t of vis) {
+      ctx.save(); ctx.translate(sx(t.x), sy(t.y)); if (t.rot) ctx.rotate(-t.rot * Math.PI / 180);
+      ctx.font = `${px(t)}px "Segoe UI", "Nirmala UI", sans-serif`; ctx.fillText(t.text, 0, 0); ctx.restore();
     }
   }
 

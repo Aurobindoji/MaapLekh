@@ -112,6 +112,48 @@
     return { jn, pipe, len, dia };
   }
 
+  // ---------- pipe layers from the labels ----------
+  // When layer names do not say "pipe" (PDFs split by colour), the layers that most pipe labels (P-12 …) sit next to
+  // are the pipes. Returns { ranked: [[layer, labels]], pick: [layers with >= minShare of the labels] } or null.
+  function guessPipeLayers(parsed, minShare = 0.1) {
+    const raw = (parsed && parsed.raw) || {};
+    const labels = (raw.texts || []).filter((t) => { const c = Dxf.classifyTextLine(String(t.text || '').trim(), t.layer || ''); return c && c.kind === 'pipeLabel'; });
+    if (labels.length < 5) return null;
+    const segs = [];
+    for (const l of raw.lines || []) for (let i = 1; i < (l.pts || []).length; i++) segs.push([l.pts[i - 1].x, l.pts[i - 1].y, l.pts[i].x, l.pts[i].y, l.layer]);
+    if (!segs.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const g of segs) { x0 = Math.min(x0, g[0], g[2]); y0 = Math.min(y0, g[1], g[3]); x1 = Math.max(x1, g[0], g[2]); y1 = Math.max(y1, g[1], g[3]); }
+    const cell = Math.max((x1 - x0), (y1 - y0), 1) / 300;
+    const grid = new Map();
+    const key = (i, j) => i * 100003 + j;
+    segs.forEach((g, n) => {
+      const i0 = Math.floor((Math.min(g[0], g[2]) - x0) / cell), i1 = Math.floor((Math.max(g[0], g[2]) - x0) / cell);
+      const j0 = Math.floor((Math.min(g[1], g[3]) - y0) / cell), j1 = Math.floor((Math.max(g[1], g[3]) - y0) / cell);
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) > 400) return; // a very long stroke (frame): not a pipe label's neighbour
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = key(i, j); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(n); }
+    });
+    const votes = new Map();
+    for (const t of labels) {
+      const ci = Math.floor((t.x - x0) / cell), cj = Math.floor((t.y - y0) / cell);
+      let best = null, bd = Infinity;
+      for (let r = 0; r <= 4 && !best; r++) {
+        for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) {
+          for (const n of grid.get(key(i, j)) || []) {
+            const g = segs[n], dx = g[2] - g[0], dy = g[3] - g[1], L2 = dx * dx + dy * dy;
+            let u = L2 > 0 ? ((t.x - g[0]) * dx + (t.y - g[1]) * dy) / L2 : 0; u = Math.max(0, Math.min(1, u));
+            const d = Math.hypot(t.x - g[0] - u * dx, t.y - g[1] - u * dy);
+            if (d < bd) { bd = d; best = g[4]; }
+          }
+        }
+      }
+      if (best !== null) votes.set(best, (votes.get(best) || 0) + 1);
+    }
+    const ranked = [...votes.entries()].sort((a, b) => b[1] - a[1]);
+    const total = ranked.reduce((x, y) => x + y[1], 0);
+    return { ranked, pick: ranked.filter(([, c]) => c / total >= minShare).map(([n]) => n), labels: labels.length };
+  }
+
   // ---------- main ----------
   /**
    * @param {object} args
@@ -263,7 +305,7 @@
     for (const [sid, ti] of segLabel) {
       const seg = segments[sid];
       const lab = texts.pipe[ti].label;
-      const c = { ids: seg.ids, a: seg.a, b: seg.b, label: lab, L: lenOf.has(ti) ? lenOf.get(ti).value : null, dia: diaOf.has(ti) ? diaOf.get(ti).value : null, material: diaOf.has(ti) ? diaOf.get(ti).material : '' };
+      const c = { ids: seg.ids, a: seg.a, b: seg.b, label: lab, ti, L: lenOf.has(ti) ? lenOf.get(ti).value : null, dia: diaOf.has(ti) ? diaOf.get(ti).value : null, material: diaOf.has(ti) ? diaOf.get(ti).material : '' };
       seg.ids.forEach((id) => linkLabel.set(id, lab));
       if (chainsByLabel.has(lab)) {
         issue('warn', 'dup_pipe_label', `Line ${lab} drawing में दो अलग जगह लिखा है`, { line: lab });
@@ -318,6 +360,38 @@
         }
       }
     }
+    // A labelled line much longer than its written length ran past a junction whose label sits on another point
+    // (dense drawings): cut it at an inner point where the length matches, keeping the part next to the label.
+    let trimmed = 0;
+    for (const list of chainsByLabel.values()) {
+      for (const c of list) {
+        if (!c.L || c.ids.length < 2) continue;
+        const lens = c.ids.map((i) => linkLen(g.links.get(i)));
+        const tot = lens.reduce((x, y) => x + y, 0);
+        if (tot <= c.L * 1.15 + 1) continue;
+        const t = texts.pipe[c.ti];
+        // nodes along the chain from a
+        const nodes = [c.a];
+        for (const id of c.ids) { const l = g.links.get(id); nodes.push(l.from === nodes[nodes.length - 1] ? l.to : l.from); }
+        let best = null, run = 0;
+        for (let k = 1; k < c.ids.length; k++) {
+          run += lens[k - 1];
+          for (const [part, len] of [[c.ids.slice(0, k), run], [c.ids.slice(k), tot - run]]) {
+            const err = Math.abs(len - c.L);
+            if (err > Math.max(1, c.L * 0.1)) continue;
+            const d = Math.min(...part.map((i) => Geom.distToPolyline(t.x, t.y, g.links.get(i).pts).dist));
+            const score = err / c.L + d / o.textRadius;
+            if (!best || score < best.score) best = { score, part, head: part[0] === c.ids[0], k };
+          }
+        }
+        if (!best) continue;
+        for (const id of c.ids) if (!best.part.includes(id)) linkLabel.delete(id);
+        if (best.head) { c.b = nodes[best.k]; } else { c.a = nodes[best.k]; }
+        c.ids = best.part;
+        trimmed++;
+      }
+    }
+    if (trimmed) issue('info', 'trimmed', `${trimmed} lines को उनकी लिखी लंबाई पर काटा गया (बीच के junction का label दूसरी जगह था)`, {});
     if (moved.length) issue('info', 'jn_moved', `${moved.length} junction labels pipe के बीच के बिंदु से असली सिरे पर लगाए गए (लिखी लंबाई के अनुसार): ${moved.slice(0, 10).join(', ')}${moved.length > 10 ? ' …' : ''}`, {});
     {
       const placed = new Set(segLabel.values());
@@ -501,7 +575,7 @@
     if (ratios.length >= 3) {
       const med = ratios[Math.floor(ratios.length / 2)];
       const near = ratios.filter((r) => Math.abs(r / med - 1) < 0.03).length;
-      stats.scaleHint = { ratio: med, agree: near, of: ratios.length };
+      if (near >= Math.max(3, ratios.length * 0.4)) stats.scaleHint = { ratio: med, agree: near, of: ratios.length };
     }
     return { version: 1, lines, junctions: jlist, unused: pipes && pipes.length ? unused : [], issues, stats, opts: o, locked: false };
   }
@@ -554,5 +628,5 @@
     return { ok: true };
   }
 
-  return { buildBase, manualLink, shortestPath, collectLabelTexts, DEFAULTS };
+  return { buildBase, manualLink, guessPipeLayers, shortestPath, collectLabelTexts, DEFAULTS };
 });

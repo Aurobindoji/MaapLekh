@@ -166,6 +166,8 @@
     ['Junction {1}: drawing का label और table के X,Y अलग जगह ({2} m) — X,Y वाला लिया', 'Junction {1}: drawing label and table X,Y differ ({2} m) — took X,Y'],
     ['Junction {1} के X,Y पर drawing में {2} लिखा है — table वाला लिया', 'Junction {1}: the drawing says {2} at its X,Y — took the table'],
     ['Line {1} drawing में दो अलग जगह लिखा है', 'Line {1} is written in two places in the drawing'],
+    ['Pipe layers: वे layers जिनके पास pipe labels हैं ({1} labels में से {2})', 'Pipe layers: the layers the pipe labels sit next to ({2} of {1} labels)'],
+    ['{1} lines को उनकी लिखी लंबाई पर काटा गया (बीच के junction का label दूसरी जगह था)', '{1} lines cut at their written length (the label of a junction inside was placed elsewhere)'],
     ['{1} junction labels pipe के बीच के बिंदु से असली सिरे पर लगाए गए (लिखी लंबाई के अनुसार): {2}', '{1} junction labels moved from a mid-pipe point to the true end (by the written length): {2}'],
     ['{1} pipe labels को अपनी line नहीं मिली (जैसे {2}) — शायद उस line के बीच का junction label drawing में नहीं', '{1} pipe labels found no line (e.g. {2}) — perhaps a junction label inside that line is missing'],
     ['drawing का हिस्सा Line {1} के साथ साझा', 'drawing piece shared with line {1}'],

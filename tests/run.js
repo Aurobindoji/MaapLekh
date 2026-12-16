@@ -263,6 +263,18 @@ test('pin: SHA-256 equals Node crypto; PIN salted, checked, only 4 digits; wait 
   assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 12].map(Pin.backoff), [0, 0, 0, 30, 60, 120, 900]);
 });
 
+test('pipe layers guessed from where the pipe labels sit (layers named by colour, not "pipe")', () => {
+  const { makeDxf } = require('./make_dxf.js');
+  const dxf = makeDxf({
+    polylines: [{ pts: [[0, 0], [100, 0]], layer: 'COLOUR_A' }, { pts: [[100, 0], [100, 80]], layer: 'COLOUR_A' }, { pts: [[100, 80], [200, 80]], layer: 'COLOUR_A' },
+      { pts: [[0, 6], [200, 6]], layer: 'COLOUR_B' }, { pts: [[0, -30], [200, -30]], layer: 'COLOUR_B' }],
+    texts: [{ text: 'P-1', x: 50, y: 1.2 }, { text: 'P-2', x: 101.2, y: 40 }, { text: 'P-3', x: 150, y: 81.2 }, { text: 'P-4', x: 30, y: -1 }, { text: 'P-5', x: 160, y: 79 }, { text: 'SCHOOL', x: 60, y: 8 }]
+  });
+  const g = Linker.guessPipeLayers(Dxf.parseDXF(dxf));
+  assert.deepStrictEqual(g.pick, ['COLOUR_A']);
+  assert.strictEqual(g.labels, 5);
+});
+
 test('vendored WaterLite files are byte-for-byte the recorded ones', () => {
   const crypto = require('crypto');
   const want = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'vendor_sha256.json'), 'utf8'));
