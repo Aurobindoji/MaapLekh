@@ -22,7 +22,7 @@ function texts() {
   const root = path.join(__dirname, '..');
   const out = new Set();
   const add = (s) => { s = s.replace(/\s+/g, ' ').trim(); if (s && DEV.test(s)) out.add(s); };
-  for (const f of ['ui.js', 'ui_mb.js', 'ui_edit.js', 'linker.js', 'mb.js', 'marks.js', 'pin.js']) {
+  for (const f of ['ui.js', 'ui_mb.js', 'ui_edit.js', 'ui_geo_map.js', 'ui_field.js', 'linker.js', 'mb.js', 'marks.js', 'kml_out.js', 'pin.js', 'geo.js', 'field.js']) {
     const src = fs.readFileSync(path.join(root, 'src', f), 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     const re = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
     let m;

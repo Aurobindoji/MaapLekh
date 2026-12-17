@@ -25,7 +25,7 @@ App में बनी files **Downloads\MaapLekh** में सहेजी �
 - भुगतान से पहले मात्राएँ खुद जाँचें — यह app सहायक है; माप और भुगतान की ज़िम्मेदारी मापने / जाँचने वाले अधिकारी की है।
   / *Check quantities yourself before payment; responsibility stays with the measuring / checking officer.*
 - PIN भूलने पर वापस नहीं मिलता; PIN गलती से बदलाव रोकता है, project file हाथ से बदलने वाले को नहीं। / *A forgotten PIN cannot be recovered.*
-- सब कुछ इसी कंप्यूटर पर — कोई file internet पर नहीं जाती। / *Nothing leaves the computer.*
+- सब कुछ इसी कंप्यूटर पर — कोई drawing / MB file internet पर नहीं जाती। (वैकल्पिक ESRI / OSM सैटेलाइट टाइल्स व जगह खोज केवल तभी अनुरोधित होती हैं जब आप Georeferencing स्टूडियो खोलते हैं।) / *No drawing or MB file ever leaves the computer; optional satellite tiles and place search load only when you open the Georeferencing Studio.*
 
 App खुलते ही पूरी guide दिखती है ("मदद / Guide" से कभी भी), और "नमूने से आज़माएँ" एक बनाई हुई drawing (असली जगह नहीं) से
 पूरा काम दिखाता है।
@@ -99,6 +99,11 @@ Tests: `node tests/run.js`। Desktop build: Tauri 2 (`src-tauri/`), `npm run bu
   दर्ज होते हैं, project में सहेजे जाते हैं और Excel export की "PIN-lock ब्योरा" sheet में आते हैं।
 - यह गलती से या यूँ ही बदलाव रोकने के लिए है; project की JSON file हाथ से बदलने वाला इसे हटा सकता है।
 
+## 6 · ड्रॉइंग Georeferencing, Google Earth KML और Offline Mobile Field PWA
+- **Georeferencing स्टूडियो (सैटेलाइट + ऑफलाइन)**: दो-पैनल विंडो — बाईं ओर CAD ड्रॉइंग और दाईं ओर सैटेलाइट / सड़क नक्शा (ESRI World Imagery, सैटेलाइट + सड़कें, OSM)। 2–3+ जंक्शन क्लिक करके मिलाएँ, पिन खींचकर सुधारें, और लाइव पाइप ओवरले देखें। ऑफलाइन उपयोग के लिए **UTM सीधे**, **Google Maps लिंक / DMS पेस्ट**, **Google Earth KML पिन import** (जंक्शन नंबर से अपने-आप मिलान), और गुणवत्ता चेतावनियाँ (स्केल अंतर / त्रुटि) शामिल हैं।
+- **Google Earth KML एक्सपोर्ट**: कैलिब्रेशन के बाद **🌍 Google Earth KML** से `Design Pipe Lines`, `Pipe Laid (MB)`, `Road Restoration (MB)` (पाइप से दाईं ओर offset), `House Connections (HSC)`, `Valves & Site Notes`, `Junctions` और `GCP` पिन एक स्टाइल की गई `.kml` फ़ाइल में बनते हैं।
+- **Offline Mobile Field PWA (`mobile/`)**: डेस्कटॉप से `.maaplekh-mobile.json` पैक बनाकर फ़ोन के ब्राउज़र में बिना इंटरनेट चलाएँ ("Add to Home Screen") — लाइव GPS लोकेशन, सबसे पास की पाइप की पहचान, 1-टैप में `PIPE` / `ROAD` / `HSC` / `VALVE` / `NOTE` मार्किंग, कैमरे से कंप्रेस्ड फ़ोटो, ऑफलाइन IndexedDB स्टोरेज, और डेस्कटॉप में वापस सिंक (डुप्लीकेट व लॉक-बिल सुरक्षा के साथ)। `mobile/platform.js` और `mobile/ANDROID.md` के ज़रिए यही कोड सीधे Android APK (Capacitor / Tauri 2 Mobile) में पैक करने के लिए तैयार है।
+
 ## Files
 - `src/geom.js` — polyline लंबाई, दूरी, chainage, substring (पड़ाव 3 का अंकन इसी पर)
 - `src/tables.js` — CSV / TSV / xlsx पढ़ना, शीर्षक पहचान, Label को एक रूप में लाना (P 023 → P-23)
@@ -107,8 +112,10 @@ Tests: `node tests/run.js`। Desktop build: Tauri 2 (`src-tauri/`), `npm run bu
 - `src/ui_mb.js` — MB और अंकित drawing वाला page भाग
 - `src/marks.js` — अंकन: layers, labels, चेतावनी वाले हिस्से, सारांश
 - `src/pin.js` — PIN: SHA-256 (salt), जाँच, गलत PIN पर रुकावट
-- `src/dxf_out.js`, `src/pdf_out.js` — DXF (R12) और एक पन्ने की PDF
+- `src/dxf_out.js`, `src/pdf_out.js`, `src/kml_out.js` — DXF (R12), एक पन्ने की PDF, और Google Earth KML
+- `src/geo.js`, `src/field.js`, `src/ui_geo_map.js`, `src/ui_field.js` — GPS कैलिब्रेशन (Helmert / UTM / KML / DMS / Maps लिंक), सैटेलाइट स्टूडियो, Mobile पैक व फ़ील्ड सिंक
 - `src/ui.js`, `index.html`, `styles/app.css` — page
+- `mobile/`, `scripts/prepare-mobile.js` — Offline Mobile Field PWA (GPS, टच नक्शा, फ़ोटो, IndexedDB, Android-ready ब्रिज)
 - `src/i18n.js`, `src/ui_lang.js` — Hindi / English (अनुवाद-कोश; page पर हर text अपने-आप)
 - `src/sample.js` — "नमूने से आज़माएँ" की बनाई हुई drawing और entries
 - `src-tauri/`, `scripts/prepare-web.js` — Windows desktop app (Tauri 2): Downloads\MaapLekh में सहेजना, बंद करते समय पूछना

@@ -6,10 +6,11 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const f2 = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '' : v.toFixed(2));
 
-  const hooks = { selChanged: null, draw: [], after: [], click: null, baseClick: null, selectJunction: null, serialize: null, open: null, baseChanged: [] };
+  const hooks = { selChanged: null, draw: [], after: [], click: null, baseClick: null, selectJunction: null, serialize: null, open: null, baseChanged: [], mapPickOnce: null };
   const S = {
     fileName: '', isPdf: false, pdfBytes: null, parsed: null, network: null, unitScale: 1,
     pipes: null, junctions: null, tableSrc: {}, base: null,
+    geo: null, fieldRecords: [],
     sel: null, pick: false, picked: new Set(), tab: 'lines', mode: 'base',
     view: { cx: 0, cy: 0, k: 1 }
   };
@@ -167,7 +168,7 @@
     $('netInfo').textContent = guessNote;
     $('layerBox').hidden = false;
     $('runLink').disabled = true;
-    S.network = null; S.base = null; S.layersStale = false; S.hoverLayer = null;
+    S.network = null; S.base = null; S.geo = null; S.fieldRecords = []; S.layersStale = false; S.hoverLayer = null;
     makeLayers();
     fitView(); renderAll();
   }
@@ -399,9 +400,12 @@
       drawing: { name: S.fileName, unitScale: S.unitScale, pipeLayers: [...document.querySelectorAll('#layerList input:checked')].map((c) => c.dataset.layer) },
       tables: { pipe: S.tableSrc.pipe || null, junction: S.tableSrc.junction || null },
       network: { nodes: S.network.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y })), links: S.network.links.map((l) => ({ id: l.id, from: l.from, to: l.to, pts: l.pts.map((p) => ({ x: p.x, y: p.y })) })) },
-      base: b
+      base: b,
+      geo: S.geo || null,
+      field: S.fieldRecords && S.fieldRecords.length ? { version: 1, records: S.fieldRecords } : null
     };
     if (hooks.serialize) { const mb = hooks.serialize(); if (mb) { doc.mb = mb; doc.kind = 'project'; } }
+    if (doc.field && doc.kind === 'base') doc.kind = 'project';
     const ok = await download(`${stem()}.maaplekh-base.json`, JSON.stringify(doc), 'application/json');
     if (ok !== false) setDirty(false);
   });
@@ -427,6 +431,8 @@
       if (!doc || doc.app !== 'MaapLekh' || (doc.kind !== 'base' && doc.kind !== 'project') || !doc.base || !doc.network) throw new Error('यह MaapLekh की base / project file नहीं');
       S.fileName = doc.drawing && doc.drawing.name || f.name;
       S.network = doc.network; S.base = doc.base; S.unitScale = doc.drawing.unitScale || 1;
+      S.geo = doc.geo || null;
+      S.fieldRecords = (doc.field && Array.isArray(doc.field.records)) ? doc.field.records : [];
       S.parsed = null; S.sel = null; S.layers = null; S.bgTexts = null; clearPdf();
       S.tableSrc = {}; if (doc.tables.pipe) S.tableSrc.pipe = doc.tables.pipe; if (doc.tables.junction) S.tableSrc.junction = doc.tables.junction;
       $('drawingInfo').innerHTML = `<b>${esc(S.fileName)}</b> — सहेजी base से खोली (${esc(doc.saved || '')})`;
@@ -742,6 +748,15 @@
   function onClick(e) {
     if (!S.network) return;
     const r = cv.getBoundingClientRect();
+    if (hooks.mapPickOnce) {
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      let jn = null, jd = 10;
+      for (const j of (S.base ? S.base.junctions : [])) { if (!j.found || j.x === null) continue; const d = Math.hypot(sx(j.x) - px, sy(j.y) - py); if (d < jd) { jd = d; jn = j; } }
+      const pt = jn ? { x: jn.x, y: jn.y } : { x: wx(px), y: wy(py) };
+      const fn = hooks.mapPickOnce; hooks.mapPickOnce = null;
+      fn({ x: pt.x, y: pt.y, jn });
+      return;
+    }
     const l = nearestLink(e.clientX - r.left, e.clientY - r.top);
     if (S.pick) {
       // a junction near the click = an end of the line (first From, then To); a second click on it takes it back

@@ -90,7 +90,8 @@
 
   function renderStats() {
     const r = M.res;
-    $('mbResult').hidden = !M.entries.length; $('mbSaveBox').hidden = !M.entries.length;
+    const hasField = !!(S.fieldRecords && S.fieldRecords.length);
+    $('mbResult').hidden = !M.entries.length && !hasField; $('mbSaveBox').hidden = !M.entries.length && !hasField;
     if (!r) { $('mbStats').innerHTML = M.entries.length ? '' : '<span class="muted">अभी कोई entry नहीं।</span>'; return; }
     const st = r.stats;
     $('mbStats').innerHTML = `<span class="chip ok">ठीक ${st.ok}</span><span class="chip warn">चेतावनी ${st.warn}</span><span class="chip err">गलत ${st.error}</span>` +
@@ -103,6 +104,7 @@
     M.tab = b.dataset.mtab;
     document.querySelectorAll('[data-mtab]').forEach((x) => x.classList.toggle('on', x === b));
     $('mbTabEntries').hidden = M.tab !== 'entries'; $('mbTabLines').hidden = M.tab !== 'lines'; $('mbTabBills').hidden = M.tab !== 'bills';
+    if ($('mbTabField')) $('mbTabField').hidden = M.tab !== 'field';
   }));
   $('mbSearch').addEventListener('input', renderTables);
   $('mbFilter').addEventListener('change', renderTables);
@@ -306,7 +308,23 @@
       for (const [t, v] of Object.entries(b.roadByType)) bRows.push([b.bill, 'ROAD', t, +v.len.toFixed(2), +v.area.toFixed(2)].map(safe));
     }
     const aRows = [{ cells: ['समय', 'काम', 'बिल', 'पहले', 'बाद में'], style: 1 }].concat(M.audit.map((x) => [x.at.replace('T', ' ').slice(0, 19), x.action, x.bill || '', x.before || '', x.after || ''].map(safe)));
-    const bytes = xl([{ name: 'Entries', rows: eRows }, { name: 'Line प्रगति', rows: lRows }, { name: 'RA Bill', rows: bRows }, { name: 'PIN-lock ब्योरा', rows: aRows }]);
+    const sheets = [{ name: 'Entries', rows: eRows }, { name: 'Line प्रगति', rows: lRows }, { name: 'RA Bill', rows: bRows }, { name: 'PIN-lock ब्योरा', rows: aRows }];
+    if (S.fieldRecords && S.fieldRecords.length) {
+      const fRows = [{ cells: ['दिनांक', 'प्रकार', 'Line No', 'Chainage (m)', 'विवरण / उपभोक्ता', 'संख्या / आकार', 'मापा', 'GPS Lat', 'GPS Lon', 'फ़ोटो', 'टिप्पणी'], style: 1 }]
+        .concat(S.fieldRecords.map((rec) => [
+          rec.date || '', rec.type || '', rec.line || '',
+          Number.isFinite(rec.chainage) ? +rec.chainage.toFixed(2) : (rec.chFrom !== null && rec.chFrom !== undefined ? `${rec.chFrom}-${rec.chTo ?? ''}` : ''),
+          rec.consumer || rec.houseNo || rec.valveType || '',
+          rec.type === 'HSC' ? (rec.count ?? 1) : (rec.dia ?? rec.length ?? ''),
+          rec.measuredBy || '',
+          rec.gps && Number.isFinite(rec.gps.lat) ? +rec.gps.lat.toFixed(6) : '',
+          rec.gps && Number.isFinite(rec.gps.lon) ? +rec.gps.lon.toFixed(6) : '',
+          rec.photos ? rec.photos.length : 0,
+          rec.remarks || ''
+        ].map(safe)));
+      sheets.push({ name: 'फ़ील्ड / HSC', rows: fRows });
+    }
+    const bytes = xl(sheets);
     UI.download(`${UI.stem()}-MB-progress.xlsx`, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   });
   $('mbSaveProject').addEventListener('click', () => $('saveBase').click());
@@ -512,18 +530,18 @@
   });
   M.billXlsx = billXlsx; M.billPdf = billPdf;
 
-  M.renderSheet = renderSheet; M.buildMarks = buildMarks;
+  M.renderSheet = renderSheet; M.buildMarks = buildMarks; M.refresh = refresh; M.recompute = recompute;
   window.MLMB = M;
 
   // ---------------- save / open with the base ----------------
-  UI.hooks.serialize = () => (M.entries.length || M.lockedBills.length ? { version: 1, entries: M.entries.map((e) => { const o = {}; for (const k of FIELDS.concat(['typeRaw', 'row'])) o[k] = e[k] ?? null; return o; }), lockedBills: M.lockedBills, pin: M.pin, audit: M.audit, overTolPct: Number($('mbTol').value) || 3 } : null);
+  UI.hooks.serialize = () => (M.entries.length || M.lockedBills.length ? { version: 1, entries: M.entries.map((e) => { const o = {}; for (const k of FIELDS.concat(['typeRaw', 'row', 'fieldId', 'source'])) o[k] = e[k] ?? null; return o; }), lockedBills: M.lockedBills, pin: M.pin, audit: M.audit, overTolPct: Number($('mbTol').value) || 3 } : null);
   UI.hooks.open = (doc) => {
     M.entries = (doc.mb && doc.mb.entries) || [];
     M.lockedBills = (doc.mb && doc.mb.lockedBills) || [];
     M.pin = (doc.mb && doc.mb.pin) || null; M.audit = (doc.mb && doc.mb.audit) || []; M.pinFails = 0; M.pinBlockUntil = 0;
     if (doc.mb && doc.mb.overTolPct) $('mbTol').value = doc.mb.overTolPct;
     M.sel = null;
-    if (M.entries.length) setMode('mb'); else refresh();
+    if (M.entries.length || (S.fieldRecords && S.fieldRecords.length)) setMode('mb'); else refresh();
   };
   UI.hooks.baseChanged.push(() => { if (S.mode === 'mb') refresh(); });
 

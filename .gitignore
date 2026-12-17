@@ -7,6 +7,9 @@ node_modules/
 *-MB-progress.xlsx
 *-MB-template.xlsx
 *-linking-report.csv
+*.maaplekh-mobile.json
+*.maaplekh-field.json
+*-georef.kml
 web-dist/
 src-tauri/target/
 src-tauri/gen/

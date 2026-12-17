@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://server.arcgisonline.com https://services.arcgisonline.com https://tile.openstreetmap.org; connect-src 'self' ipc: http://ipc.localhost https://nominatim.openstreetmap.org; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>MaapLekh — माप लेख</title>
 <link rel="stylesheet" href="styles/app.css?v=0.7.12">
 </head>
@@ -104,6 +104,7 @@
         <button id="saveBase" class="btn">Base सहेजें (.json)</button>
         <button id="saveBaseXlsx" class="btn">Pipe / Junction तालिका (.xlsx)</button>
         <button id="saveReport" class="btn ghost">जाँच रिपोर्ट (CSV)</button>
+        <button id="openGeoBase" class="btn ghost">📍 GPS सेटअप / Mobile पैक</button>
       </div>
       <label class="check"><input id="lockBase" type="checkbox"> Base lock करें (इसके बाद जोड़ना बदला नहीं जा सकता; पड़ाव 2 की MB entries इसी पर)</label>
     </section>
@@ -165,6 +166,7 @@
         <button data-mtab="entries" class="on">Entries <span id="mbCount"></span></button>
         <button data-mtab="lines">Line प्रगति</button>
         <button data-mtab="bills">RA Bill</button>
+        <button data-mtab="field">फ़ील्ड / HSC <span id="fieldCount"></span></button>
       </div>
       <div class="row filter">
         <input id="mbSearch" placeholder="खोजें: P-23, MB 12, RA-3 …">
@@ -173,6 +175,7 @@
       <div id="mbTabEntries" class="tablewrap"></div>
       <div id="mbTabLines" class="tablewrap" hidden></div>
       <div id="mbTabBills" class="tablewrap" hidden></div>
+      <div id="mbTabField" class="tablewrap" hidden></div>
     </section>
 
     <section id="outBox" hidden>
@@ -195,6 +198,18 @@
         <button id="outPdf" class="btn primary">PDF बनाएं</button>
       </div>
       <div class="muted">DXF में coordinates मूल drawing के हैं: AutoCAD में designer की drawing पर 0,0 पर Insert / Xref करें, अंकन उसी जगह बैठेगा।</div>
+    </section>
+
+    <section id="fieldBox">
+      <h2><b>📱</b> मोबाइल फ़ील्ड (GPS)</h2>
+      <div id="fieldGeoInfo" class="muted">GPS कैलिब्रेशन सेट नहीं — Mobile पैक बनाने से पहले सेट करें।</div>
+      <div class="row wrap">
+        <button id="openGeo" class="btn small">📍 GPS सेटअप</button>
+        <button id="exportMobilePack" class="btn small">📱 Mobile पैक बनाएँ</button>
+        <button id="exportKmlBtn" class="btn small">🌍 Google Earth KML</button>
+        <label class="btn small">📥 फ़ील्ड डेटा डालें<input id="fieldImportFile" type="file" accept=".json" hidden></label>
+      </div>
+      <div id="fieldStats" class="stats"></div>
     </section>
 
     <section id="mbSaveBox" hidden>
@@ -241,6 +256,7 @@
     </div>
     <div id="busy" hidden>पढ़ रहा है…</div>
     <div id="toast" hidden></div>
+    <div id="geoCoordBar" class="geo-coord" hidden></div>
   </div>
 </main>
 
@@ -340,6 +356,87 @@
   </div>
 </div>
 
+<div id="geoDlg" class="modal" hidden>
+  <div class="box geo-studio">
+    <div class="ghead">
+      <h3>📍 ड्रॉइंग Georeferencing स्टूडियो (सैटेलाइट + ऑफलाइन)</h3>
+      <div class="row wrap geo-head-opts">
+        <label class="check small"><input type="radio" name="geoMode" value="gcp" checked> कंट्रोल बिंदु (2–3+ बिंदु)</label>
+        <label class="check small"><input type="radio" name="geoMode" value="utm"> UTM सीधे</label>
+        <span id="geoUtmHint" class="chip ok" hidden>UTM संभावित</span>
+        <button id="geoClose" class="btn small ghost">✕</button>
+      </div>
+    </div>
+
+    <div id="geoUtmBox" class="geo-utm-bar" hidden>
+      <span>UTM Zone (1–60):</span><input id="geoUtmZone" type="number" min="1" max="60" value="44">
+      <span>गोलार्ध:</span><select id="geoUtmHemi"><option value="N">उत्तर (N)</option><option value="S">दक्षिण (S)</option></select>
+      <span class="muted">यदि आपकी ड्रॉइंग पहले से UTM मीटर में है तो सीधे Zone चुनें।</span>
+    </div>
+
+    <div id="geoSplit" class="geo-split">
+      <div class="geo-pane">
+        <div class="geo-bar">
+          <b>1. CAD ड्रॉइंग</b>
+          <select id="geoJnSel"><option value="">Junction चुनें…</option></select>
+          <button id="geoCadFit" class="btn small ghost" title="पूरा नक्शा">⤢</button>
+          <span class="muted">नक्शे पर जंक्शन क्लिक करें</span>
+        </div>
+        <canvas id="geoCadCanvas" class="geo-canvas"></canvas>
+      </div>
+      <div class="geo-pane">
+        <div class="geo-bar">
+          <b>2. सैटेलाइट / सड़क नक्शा</b>
+          <select id="geoBasemap">
+            <option value="sat">सैटेलाइट (ESRI)</option>
+            <option value="hybrid">सैटेलाइट + सड़कें</option>
+            <option value="osm">सड़क नक्शा (OSM)</option>
+          </select>
+          <input id="geoSearch" placeholder="जगह खोजें या Lat, Lon / Maps लिंक">
+          <button id="geoSearchBtn" class="btn small">खोजें</button>
+          <label class="check small"><input id="geoOverlayOn" type="checkbox" checked> पाइप ओवरले</label>
+          <input id="geoOverlayAlpha" type="range" min="0.2" max="1" step="0.05" value="0.9" title="पारदर्शिता">
+          <button id="geoSatFit" class="btn small ghost" title="ओवरले पर ज़ूम करें">⌖</button>
+        </div>
+        <div class="geo-sat-wrap">
+          <canvas id="geoSatCanvas" class="geo-canvas"></canvas>
+          <div id="geoSatNote" class="geo-sat-note">सैटेलाइट पर क्लिक कर के पिन रखें या पुराने पिन को खींचकर मिलाएँ</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="geoGcpCtrl" class="geo-bottom">
+      <div class="row wrap geo-manual-row">
+        <span id="geoPickInfo" class="chip">CAD बिंदु: नहीं चुना</span>
+        <input id="geoLatLon" placeholder="Lat, Lon / DMS / Google Maps लिंक">
+        <button id="geoAddPt" class="btn small primary">＋ बिंदु जोड़ें</button>
+        <label class="btn small">📥 KML पिन लाएँ<input id="geoImportKml" type="file" accept=".kml" hidden></label>
+        <select id="geoKmlSel" hidden><option value="">बचे KML पिन…</option></select>
+      </div>
+      <div class="tablewrap geo-table"><table id="geoGcpTable"><thead><tr><th>#</th><th>बिंदु</th><th>X, Y (m)</th><th>Lat, Lon</th><th>त्रुटि</th><th></th></tr></thead><tbody></tbody></table></div>
+    </div>
+
+    <div id="geoStatus" class="geo-status muted"></div>
+    <div id="geoWarns" class="geo-warns" hidden></div>
+
+    <div class="row wrap geo-footer">
+      <button id="geoSave" class="btn primary">✔ सहेजें</button>
+      <button id="geoExportKml" class="btn">🌍 Google Earth KML बनाएँ</button>
+      <button id="geoExportPack" class="btn">📱 Mobile पैक बनाएँ</button>
+      <span class="spacer"></span>
+      <button id="geoClear" class="btn ghost danger">हटाएँ</button>
+    </div>
+  </div>
+</div>
+
+<div id="photoDlg" class="modal" hidden>
+  <div class="box photo-box">
+    <div class="ghead"><h3 id="photoTitle">साइट फ़ोटो</h3><button id="photoClose" class="btn small ghost">✕</button></div>
+    <img id="photoImg" alt="">
+    <div id="photoMeta" class="muted"></div>
+  </div>
+</div>
+
 <script src="vendor/pdfjs/pdf.min.js"></script>
 <script src="vendor/waterlite/src/core/spatial.js?v=0.7.12"></script>
 <script src="vendor/waterlite/src/io/xlsx_builder.js?v=0.7.12"></script>
@@ -349,7 +446,9 @@
 <script src="vendor/waterlite/src/io/pdf_core.js?v=0.7.12"></script>
 <script src="vendor/waterlite/src/io/pdf_parser.js?v=0.7.12"></script>
 <script src="src/geom.js?v=0.7.12"></script>
+<script src="src/geo.js?v=0.7.12"></script>
 <script src="src/tables.js?v=0.7.12"></script>
+<script src="src/field.js?v=0.7.12"></script>
 <script src="src/linker.js?v=0.7.12"></script>
 <script src="src/i18n.js?v=0.7.12"></script>
 <script src="src/mb.js?v=0.7.12"></script>
@@ -357,10 +456,13 @@
 <script src="src/ui.js?v=0.7.12"></script>
 <script src="src/sample.js?v=0.7.12"></script>
 <script src="src/marks.js?v=0.7.12"></script>
+<script src="src/kml_out.js?v=0.7.12"></script>
 <script src="src/dxf_out.js?v=0.7.12"></script>
 <script src="src/pdf_out.js?v=0.7.12"></script>
 <script src="src/ui_mb.js?v=0.7.12"></script>
 <script src="src/ui_edit.js?v=0.7.12"></script>
+<script src="src/ui_geo_map.js?v=0.7.12"></script>
+<script src="src/ui_field.js?v=0.7.12"></script>
 <script src="src/ui_lang.js?v=0.7.12"></script>
 </body>
 </html>
