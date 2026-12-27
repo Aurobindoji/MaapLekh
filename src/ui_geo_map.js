@@ -187,9 +187,11 @@
 
     let cadDrag = null;
     cadCv.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      cadDrag = { x: e.clientX, y: e.clientY, cx: st.cadView.cx, cy: st.cadView.cy, moved: false };
+      if (e.button !== 0 && e.button !== 1) return;
+      if (e.button === 1) e.preventDefault();
+      cadDrag = { x: e.clientX, y: e.clientY, cx: st.cadView.cx, cy: st.cadView.cy, moved: false, middle: e.button === 1 };
     });
+    cadCv.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
     window.addEventListener('mousemove', (e) => {
       if (!cadDrag) return;
       const dx = e.clientX - cadDrag.x, dy = e.clientY - cadDrag.y;
@@ -199,7 +201,7 @@
       drawCad();
     });
     window.addEventListener('mouseup', (e) => {
-      if (cadDrag && !cadDrag.moved && e.target === cadCv && st.base) {
+      if (cadDrag && !cadDrag.moved && !cadDrag.middle && e.target === cadCv && st.base) {
         const r = cadCv.getBoundingClientRect();
         const px = e.clientX - r.left, py = e.clientY - r.top;
         let jn = null, bd = 12;
@@ -362,18 +364,22 @@
 
     let satDrag = null;
     satCv.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 && e.button !== 1) return;
+      if (e.button === 1) e.preventDefault();
       const r = satCv.getBoundingClientRect();
       const px = e.clientX - r.left, py = e.clientY - r.top;
-      // Check if grabbing an existing GCP pin (within 13px)
+      // Check if grabbing an existing GCP pin (within 13px) on left button only
       let hitIdx = -1;
-      st.gcps.forEach((g, idx) => {
-        const p = latLonToSatPx(g.lat, g.lon);
-        if (Math.hypot(p.x - px, p.y - py) <= 13) hitIdx = idx;
-      });
+      if (e.button === 0) {
+        st.gcps.forEach((g, idx) => {
+          const p = latLonToSatPx(g.lat, g.lon);
+          if (Math.hypot(p.x - px, p.y - py) <= 13) hitIdx = idx;
+        });
+      }
       const c = ML.Geo.latLonToMerc(st.satView.lat, st.satView.lon);
-      satDrag = { x: e.clientX, y: e.clientY, mx: c.mx, my: c.my, moved: false, gcpIdx: hitIdx };
+      satDrag = { x: e.clientX, y: e.clientY, mx: c.mx, my: c.my, moved: false, gcpIdx: hitIdx, middle: e.button === 1 };
     });
+    satCv.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
 
     window.addEventListener('mousemove', (e) => {
       if (!satDrag) return;
@@ -395,7 +401,7 @@
     });
 
     window.addEventListener('mouseup', (e) => {
-      if (satDrag && !satDrag.moved && satDrag.gcpIdx < 0 && e.target === satCv) {
+      if (satDrag && !satDrag.moved && !satDrag.middle && satDrag.gcpIdx < 0 && e.target === satCv) {
         const r = satCv.getBoundingClientRect();
         const ll = satPxToLatLon(e.clientX - r.left, e.clientY - r.top);
         st.satPin = ll;

@@ -38,6 +38,8 @@ Tests: `node tests/run.js`। Desktop build: Tauri 2 (`src-tauri/`), `npm run bu
 
 ## 1 · Base
 1. **Drawing**: DXF या vector PDF (WaterLite का parser, `vendor/waterlite`)। Pipe layers अपने-आप चुनी जाती हैं; scale बदला जा सकता है।
+   - **समानांतर सड़क किनारी हटाएँ:** पाइप के दोनों तरफ चलती सड़क की लाइनें network में नहीं आतीं; `PIPE` नाम वाली layers कभी नहीं छेड़ी जातीं।
+   - **सड़क से सेंटरलाइन बनाएं:** survey drawing (केवल सड़क किनारी) से बीच की लाइन, सड़क की चौड़ाई और प्रकार; drawing में लिखे GL junctions पर।
 2. **Tables (वैकल्पिक)**: Excel (.xlsx), CSV, या Excel से paste। शीर्षक पहचान: Label / Start Node / Stop Node / Length /
    Diameter / Material; junction: Label / X / Y / Elevation (हिंदी शीर्षक भी: लाइन सं, से, तक, लंबाई, व्यास)।
 3. **जोड़ना**, इस क्रम में:

@@ -150,25 +150,48 @@
     // Pipe layers named by size (PIPE99, PIPE200 ...) are the network; then other "pipe" names; else the parser's guess
     const sized = layers.filter((l) => /^pipe[\s_-]*\d+/i.test(l.name));
     const named = layers.filter((l) => /pipe/i.test(l.name) && l.suggestedRole === 'pipe');
-    // no pipe names (a PDF split by colour): the layers the pipe labels sit next to
-    let guessNote = '';
+    // no pipe names (a PDF split by colour): the layers the pipe labels sit next to (excluding flanking road edges)
+    let guessNote = '', roadEdgeSet = new Set(), roadTypeMap = {};
+    const survBtn = $('buildSurveyNet');
+    if (survBtn) { survBtn.classList.remove('primary'); survBtn.classList.add('ghost'); }
     let pickList = sized.length ? sized.map((l) => l.name) : named.length ? named.map((l) => l.name) : null;
     if (!pickList) {
       const gl = ML.Linker.guessPipeLayers(p);
-      if (gl && gl.pick.length) { pickList = gl.pick; guessNote = `Pipe layers: वे layers जिनके पास pipe labels हैं (${gl.labels} labels में से ${gl.ranked.filter(([n]) => gl.pick.includes(n)).reduce((x, y) => x + y[1], 0)})`; }
-      else pickList = layers.filter((l) => l.suggestedRole === 'pipe').map((l) => l.name);
+      if (gl && gl.roadEdgeLayers) roadEdgeSet = new Set(gl.roadEdgeLayers);
+      if (gl && gl.pick.length) {
+        pickList = gl.pick;
+        const hits = gl.ranked.filter(([n]) => gl.pick.includes(n)).reduce((x, y) => x + y[1], 0);
+        guessNote = `Pipe layers: वे layers जिनके पास pipe labels हैं (${gl.labels} labels में से ${hits})` +
+          (roadEdgeSet.size ? ` · ${roadEdgeSet.size} सड़क किनारी layers बाहर रखीं` : '');
+      } else if (ML.Road) {
+        const surv = ML.Road.detectSurveyRoadLayers(p);
+        if (surv && surv.isSurvey) {
+          pickList = surv.pick;
+          roadEdgeSet = new Set(surv.pick);
+          roadTypeMap = surv.roadTypeByLayer || {};
+          if (survBtn) { survBtn.classList.remove('ghost'); survBtn.classList.add('primary'); }
+          guessNote = `सर्वे ड्राइंग पहचानी गई (${surv.pick.length} सड़क layers चुनीं · ${surv.lenLabels} L-लेबल · ${surv.glCount} GL) — "सड़क से सेंटरलाइन बनाएं" दबाएँ`;
+        } else pickList = layers.filter((l) => l.suggestedRole === 'pipe').map((l) => l.name);
+      } else pickList = layers.filter((l) => l.suggestedRole === 'pipe').map((l) => l.name);
+    } else if (ML.Road) {
+      const info = ML.Road.analyzeLayers(raw.lines || [], raw.points || [], { minDist: 0.4 / (p.suggestedScale || 1), maxDist: 15 / (p.suggestedScale || 1) });
+      for (const [nm, v] of info) if (v.isRoadEdge) roadEdgeSet.add(nm);
     }
     const pick = new Set(pickList);
     layers.sort((a, b) => pick.has(b.name) - pick.has(a.name) || b.lines - a.lines);
     for (const l of layers) {
       const col = WL.DxfParser.aciToHex ? WL.DxfParser.aciToHex(l.layerColor ?? (l.colors && l.colors[0] ? l.colors[0].aci : 7)) : '#888';
-      list.insertAdjacentHTML('beforeend', `<label><input type="checkbox" data-layer="${esc(l.name)}" ${pick.has(l.name) ? 'checked' : ''}><i style="background:${esc(col)}"></i>${esc(l.name)}<span class="cnt">${l.lines}</span></label>`);
+      const rt = roadTypeMap[l.name];
+      const tag = roadEdgeSet.has(l.name)
+        ? (rt ? ` <span class="muted">(सड़क किनारी · ${esc(rt)})</span>` : ' <span class="muted">(सड़क किनारी)</span>')
+        : '';
+      list.insertAdjacentHTML('beforeend', `<label><input type="checkbox" data-layer="${esc(l.name)}" ${pick.has(l.name) ? 'checked' : ''}><i style="background:${esc(col)}"></i>${esc(l.name)}${tag}<span class="cnt">${l.lines}</span></label>`);
     }
     $('unitScale').value = p.suggestedScale || 1;
     $('netInfo').textContent = guessNote;
     $('layerBox').hidden = false;
     $('runLink').disabled = true;
-    S.network = null; S.base = null; S.geo = null; S.fieldRecords = []; S.layersStale = false; S.hoverLayer = null;
+    S.network = null; S.base = null; S.geo = null; S.fieldRecords = []; S.layersStale = false; S.hoverLayer = null; S.roadEdgeLayers = roadEdgeSet;
     makeLayers();
     fitView(); renderAll();
   }
@@ -194,12 +217,103 @@
     if (!pipeLayers.length) { toast('कम से कम एक pipe layer चुनें', true); return; }
     S.unitScale = Number($('unitScale').value) || 1;
     if (!S.layers || S.layersScale !== S.unitScale) makeLayers();
-    S.network = WL.DxfParser.buildNetworkFromDXF(S.parsed, { pipeLayers, unitScale: S.unitScale });
+    let parsedForNet = S.parsed;
+    let pipeLayersToUse = pipeLayers;
+    let strippedCount = 0, strippedKm = 0;
+    let rescuedCount = 0;
+    if ($('stripRoadEdges') && $('stripRoadEdges').checked && ML.Road) {
+      const allLines = (S.parsed.raw && S.parsed.raw.lines) || [];
+      const rawPoints = (S.parsed.raw && S.parsed.raw.points) || [];
+      const chosen = new Set(pipeLayers);
+      const resc = ML.Road.rescueConnectedPipes(allLines, chosen, rawPoints, {
+        circleTol: 0.7 / S.unitScale,
+        minSpan: 1.5 / S.unitScale,
+        minLen: 2.5 / S.unitScale,
+        oneEndMinLen: 4.0 / S.unitScale,
+        roadEdgeLayers: S.roadEdgeLayers
+      });
+      rescuedCount = resc.rescued.length;
+      const layerLines = allLines.filter((l) => chosen.has(l.layer)).concat(resc.rescued);
+      const res = ML.Road.stripFlankingRoadEdges(layerLines, rawPoints, {
+        minDist: 0.4 / S.unitScale,
+        maxDist: 8 / S.unitScale,
+        snapTol: 0.6 / S.unitScale,
+        circleTol: 0.7 / S.unitScale
+      });
+      strippedCount = res.stats.removed;
+      strippedKm = res.stats.removedLen * S.unitScale / 1000;
+      if (strippedCount > 0 || rescuedCount > 0) {
+        pipeLayersToUse = [...new Set(pipeLayers.concat(resc.rescuedLayers))];
+        const keepLayersSet = new Set(pipeLayersToUse);
+        const otherLines = allLines.filter((l) => !keepLayersSet.has(l.layer));
+        parsedForNet = Object.assign({}, S.parsed, { raw: Object.assign({}, S.parsed.raw, { lines: otherLines.concat(res.kept) }) });
+      }
+    }
+    S.network = WL.DxfParser.buildNetworkFromDXF(parsedForNet, { pipeLayers: pipeLayersToUse, unitScale: S.unitScale });
     S.layersStale = false;
     setDirty(true);
     if (!S.network || !S.network.ok) { toast('Network नहीं बन सका', true); S.network = null; return; }
     const L = S.network.links.reduce((s, l) => s + ML.Geom.length(l.pts), 0);
-    $('netInfo').textContent = `${S.network.nodes.length} junctions, ${S.network.links.length} टुकड़े, कुल ${(L / 1000).toFixed(3)} km`;
+    $('netInfo').textContent = `${S.network.nodes.length} junctions, ${S.network.links.length} टुकड़े, कुल ${(L / 1000).toFixed(3)} km` +
+      (strippedCount ? ` · ${strippedCount} सड़क किनारी हटाईं (${strippedKm.toFixed(3)} km)` : '') +
+      (rescuedCount ? ` · ${rescuedCount} मिक्स-लेयर पाइप जोड़ीं` : '');
+    S.base = null; S.sel = null;
+    $('runLink').disabled = false;
+    fitView(); renderAll();
+  }));
+
+  $('buildSurveyNet').addEventListener('click', () => busy(async () => {
+    if (!S.parsed || !ML.Road) return;
+    const allRawLines = (S.parsed.raw && S.parsed.raw.lines) || [];
+    const checked = [...document.querySelectorAll('#layerList input:checked')].map((c) => c.dataset.layer);
+    const chosen = new Set(checked.length ? checked : [...document.querySelectorAll('#layerList input')].map((c) => c.dataset.layer));
+    const roadLines = allRawLines.filter((l) => chosen.has(l.layer));
+    S.unitScale = Number($('unitScale').value) || 1;
+    if (!S.layers || S.layersScale !== S.unitScale) makeLayers();
+    const ext = ML.Road.extractRoadCenterlines(roadLines, (S.parsed.raw && S.parsed.raw.texts) || [], { unitScale: S.unitScale, allRawLines });
+    if (!ext.lines.length) { toast('समानांतर सड़क किनारी नहीं मिली — सही सड़क layers चुनें', true); return; }
+    const parsedSurvey = Object.assign({}, S.parsed, {
+      layers: [{ name: 'SURVEY_CENTERLINE', lines: ext.lines.length, suggestedRole: 'pipe' }],
+      raw: Object.assign({}, S.parsed.raw, { lines: ext.lines })
+    });
+    S.network = WL.DxfParser.buildNetworkFromDXF(parsedSurvey, { pipeLayers: ['SURVEY_CENTERLINE'], unitScale: S.unitScale });
+    S.layersStale = false;
+    setDirty(true);
+    if (!S.network || !S.network.ok) { toast('Network नहीं बन सका', true); S.network = null; return; }
+    // Attach inferred roadType / roadWidth from extracted centerlines to built network links
+    if (ext.lines.length) {
+      const gCell = 20;
+      const cMap = new Map();
+      const ck = (ix, iy) => `${ix},${iy}`;
+      for (const cl of ext.lines) {
+        if (!cl.roadType && !(cl.roadWidth > 0)) continue;
+        const mx = ((cl.pts[0].x + cl.pts[1].x) * 0.5) * S.unitScale;
+        const my = ((cl.pts[0].y + cl.pts[1].y) * 0.5) * S.unitScale;
+        const k = ck(Math.floor(mx / gCell), Math.floor(my / gCell));
+        let arr = cMap.get(k); if (!arr) { arr = []; cMap.set(k, arr); }
+        arr.push({ mx, my, rt: cl.roadType || '', rw: cl.roadWidth || 0 });
+      }
+      for (const lk of S.network.links) {
+        if (!lk.pts || lk.pts.length < 2) continue;
+        const mid = ML.Geom.pointAt(lk.pts, ML.Geom.length(lk.pts) * 0.5);
+        const gx = Math.floor(mid.x / gCell), gy = Math.floor(mid.y / gCell);
+        let best = null, bd = 40;
+        for (let ix = gx - 1; ix <= gx + 1; ix++) {
+          for (let iy = gy - 1; iy <= gy + 1; iy++) {
+            for (const c of cMap.get(ck(ix, iy)) || []) {
+              const d = Math.hypot(c.mx - mid.x, c.my - mid.y);
+              if (d < bd) { bd = d; best = c; }
+            }
+          }
+        }
+        if (best) {
+          if (best.rt) lk.roadType = best.rt;
+          if (best.rw > 0) lk.roadWidth = best.rw;
+        }
+      }
+    }
+    const L = S.network.links.reduce((s, l) => s + ML.Geom.length(l.pts), 0);
+    $('netInfo').textContent = `सड़क सेंटरलाइन: ${S.network.nodes.length} junctions, ${S.network.links.length} हिस्से (${(L / 1000).toFixed(3)} km, औसत चौड़ाई ${ext.stats.avgWidth.toFixed(1)} m, ${ext.glTexts.length} GL)`;
     S.base = null; S.sel = null;
     $('runLink').disabled = false;
     fitView(); renderAll();
@@ -713,9 +827,14 @@
     }
   }
 
-  // pan / zoom / click
+  // pan / zoom / click (supports left-drag and middle-mouse wheel press-and-drag pan)
   let drag = null;
-  cv.addEventListener('mousedown', (e) => { if (e.button !== 0) return; drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy, moved: false }; });
+  cv.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 && e.button !== 1) return;
+    if (e.button === 1) { e.preventDefault(); cv.classList.add('dragging'); }
+    drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy, moved: false, middle: e.button === 1 };
+  });
+  cv.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
   window.addEventListener('mousemove', (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -724,7 +843,7 @@
   });
   window.addEventListener('mouseup', (e) => {
     cv.classList.remove('dragging');
-    if (drag && !drag.moved && e.target === cv) onClick(e);
+    if (drag && !drag.moved && !drag.middle && e.target === cv) onClick(e);
     drag = null;
   });
   cv.addEventListener('wheel', (e) => {

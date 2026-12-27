@@ -8,12 +8,13 @@
 (function (root, factory) {
   const Geom = (root.ML && root.ML.Geom) || (typeof require === 'function' ? require('./geom.js') : null);
   const Tables = (root.ML && root.ML.Tables) || (typeof require === 'function' ? require('./tables.js') : null);
+  const Road = (root.ML && root.ML.Road) || (typeof require === 'function' ? require('./road_extract.js') : null);
   const Dxf = (root.WL && root.WL.DxfParser) || (typeof require === 'function' ? require('../vendor/waterlite/src/io/dxf_parser.js') : null);
-  const api = factory(Geom, Tables, Dxf);
+  const api = factory(Geom, Tables, Road, Dxf);
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.ML = root.ML || {};
   root.ML.Linker = api;
-})(typeof self !== 'undefined' ? self : this, function (Geom, Tables, Dxf) {
+})(typeof self !== 'undefined' ? self : this, function (Geom, Tables, Road, Dxf) {
   'use strict';
   const { normLabel } = Tables;
 
@@ -112,13 +113,15 @@
     return { jn, pipe, len, dia };
   }
 
-  // ---------- pipe layers from the labels ----------
-  // When layer names do not say "pipe" (PDFs split by colour), the layers that most pipe labels (P-12 …) sit next to
-  // are the pipes. Returns { ranked: [[layer, labels]], pick: [layers with >= minShare of the labels] } or null.
-  function guessPipeLayers(parsed, minShare = 0.1) {
+  // ---------- pipe layers from the labels (excluding flanking parallel road edges) ----------
+  function guessPipeLayers(parsed, minShare = 0.08) {
     const raw = (parsed && parsed.raw) || {};
     const labels = (raw.texts || []).filter((t) => { const c = Dxf.classifyTextLine(String(t.text || '').trim(), t.layer || ''); return c && c.kind === 'pipeLabel'; });
     if (labels.length < 5) return null;
+    const scale = Number(parsed && parsed.suggestedScale) || 1;
+    const layerInfo = Road ? Road.analyzeLayers(raw.lines || [], raw.points || [], { minDist: 0.4 / scale, maxDist: 15 / scale, circleTol: 0.7 / scale }) : new Map();
+    const roadEdgeLayers = new Set([...layerInfo.entries()].filter(([, v]) => v.isRoadEdge).map(([k]) => k));
+
     const segs = [];
     for (const l of raw.lines || []) for (let i = 1; i < (l.pts || []).length; i++) segs.push([l.pts[i - 1].x, l.pts[i - 1].y, l.pts[i].x, l.pts[i].y, l.layer]);
     if (!segs.length) return null;
@@ -136,22 +139,31 @@
     const votes = new Map();
     for (const t of labels) {
       const ci = Math.floor((t.x - x0) / cell), cj = Math.floor((t.y - y0) / cell);
-      let best = null, bd = Infinity;
+      let best = null, bd = Infinity, fallback = null, fbd = Infinity;
       for (let r = 0; r <= 4 && !best; r++) {
         for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) {
           for (const n of grid.get(key(i, j)) || []) {
             const g = segs[n], dx = g[2] - g[0], dy = g[3] - g[1], L2 = dx * dx + dy * dy;
             let u = L2 > 0 ? ((t.x - g[0]) * dx + (t.y - g[1]) * dy) / L2 : 0; u = Math.max(0, Math.min(1, u));
             const d = Math.hypot(t.x - g[0] - u * dx, t.y - g[1] - u * dy);
-            if (d < bd) { bd = d; best = g[4]; }
+            if (roadEdgeLayers.has(g[4])) { if (d < fbd) { fbd = d; fallback = g[4]; } }
+            else if (d < bd) { bd = d; best = g[4]; }
           }
         }
       }
-      if (best !== null) votes.set(best, (votes.get(best) || 0) + 1);
+      const win = best !== null ? best : fallback;
+      if (win !== null) votes.set(win, (votes.get(win) || 0) + 1);
     }
     const ranked = [...votes.entries()].sort((a, b) => b[1] - a[1]);
-    const total = ranked.reduce((x, y) => x + y[1], 0);
-    return { ranked, pick: ranked.filter(([, c]) => c / total >= minShare).map(([n]) => n), labels: labels.length };
+    const total = ranked.reduce((x, y) => x + y[1], 0) || 1;
+    const pickSet = new Set(ranked.filter(([nm, c]) => !roadEdgeLayers.has(nm) && c / total >= minShare).map(([nm]) => nm));
+    for (const [nm, info] of layerInfo) {
+      if (!roadEdgeLayers.has(nm) && info.circleHitRatio >= 0.5 && info.total >= 4) pickSet.add(nm);
+    }
+    if (!pickSet.size) {
+      for (const [nm, c] of ranked) if (c / total >= minShare) pickSet.add(nm);
+    }
+    return { ranked, pick: [...pickSet], roadEdgeLayers: [...roadEdgeLayers], layerInfo, labels: labels.length };
   }
 
   // ---------- main ----------
@@ -183,13 +195,29 @@
       const rawPts = (parsed && parsed.raw && parsed.raw.points) || [];
       if (rawPts.length) {
         const cTol = Math.max(1.5, o.jnTol);
+        const ptGrid = new Map();
+        const pk = (ix, iy) => `${ix},${iy}`;
+        for (const p of rawPts) {
+          const px = p.x * scale, py = p.y * scale;
+          const k = pk(Math.floor(px / cTol), Math.floor(py / cTol));
+          let arr = ptGrid.get(k);
+          if (!arr) { arr = []; ptGrid.set(k, arr); }
+          arr.push({ x: px, y: py });
+        }
         for (const n of g.nodes.values()) {
-          for (const p of rawPts) {
-            if (Math.abs(p.x * scale - n.x) <= cTol && Math.abs(p.y * scale - n.y) <= cTol && Math.hypot(p.x * scale - n.x, p.y * scale - n.y) <= cTol) {
-              circleNodes.add(n.id);
-              break;
+          const gx = Math.floor(n.x / cTol), gy = Math.floor(n.y / cTol);
+          let hit = false;
+          for (let ix = gx - 1; ix <= gx + 1 && !hit; ix++) {
+            for (let iy = gy - 1; iy <= gy + 1 && !hit; iy++) {
+              const arr = ptGrid.get(pk(ix, iy));
+              if (!arr) continue;
+              for (let pi = 0; pi < arr.length; pi++) {
+                const p = arr[pi];
+                if (Math.hypot(p.x - n.x, p.y - n.y) <= cTol) { hit = true; break; }
+              }
             }
           }
+          if (hit) circleNodes.add(n.id);
         }
       }
     }
@@ -537,7 +565,24 @@
     }
     if (!pipes || !pipes.length) {
       unused.forEach((u, i) => {
-        const rec = { no: `X-${i + 1}`, from: u.from, to: u.to, dia: null, material: '', designLen: null, match: 'auto', notes: ['drawing में Line No नहीं लिखा — अस्थायी नंबर'], pts: null, linkIds: [], geomLen: null };
+        const rtCounts = new Map();
+        let wSum = 0, wLen = 0;
+        for (const id of u.linkIds) {
+          const gl = g.links.get(id);
+          if (!gl) continue;
+          const glLen = linkLen(gl);
+          if (gl.roadType) rtCounts.set(gl.roadType, (rtCounts.get(gl.roadType) || 0) + glLen);
+          if (gl.roadWidth > 0) { wSum += gl.roadWidth * glLen; wLen += glLen; }
+        }
+        let roadType = '';
+        if (rtCounts.size) roadType = [...rtCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+        const roadWidth = wLen > 0 ? Math.round((wSum / wLen) * 100) / 100 : null;
+        const notes = ['drawing में Line No नहीं लिखा — अस्थायी नंबर'];
+        if (roadType || roadWidth) {
+          const wStr = roadWidth ? ' (' + roadWidth.toFixed(1) + ' m)' : '';
+          notes.push(`सड़क: ${roadType || 'अज्ञात'}${wStr}`);
+        }
+        const rec = { no: `X-${i + 1}`, from: u.from, to: u.to, dia: null, material: '', roadType, roadWidth, designLen: null, match: 'auto', notes, pts: null, linkIds: [], geomLen: null };
         addLine(rec, null, []);
         rec.pts = u.pts; rec.linkIds = u.linkIds; rec.geomLen = u.geomLen;
         u.linkIds.forEach((id) => claimed.set(id, rec.no));
@@ -571,12 +616,65 @@
       const nid = labelNode.get(no);
       const n = nid ? g.nodes.get(nid) : null;
       const row = jnRows.get(no);
-      const rec = { no, x: n ? n.x : (row ? row.x : null), y: n ? n.y : (row ? row.y : null), gl: row && row.gl !== null ? row.gl : (n ? n.gl : null), found: !!n, source: jnSource.get(no) || (row ? 'table' : 'text') };
+      const hasTableGl = row && row.gl !== null && row.gl !== undefined;
+      const hasNodeGl = !hasTableGl && n && n.gl !== null && n.gl !== undefined && n.glSource !== 'pipe-interp' && n._rawGl !== null;
+      const rec = { no, x: n ? n.x : (row ? row.x : null), y: n ? n.y : (row ? row.y : null), gl: hasTableGl ? row.gl : (hasNodeGl ? n.gl : null), glSource: hasTableGl ? 'table' : (hasNodeGl ? 'drawing' : null), found: !!n, source: jnSource.get(no) || (row ? 'table' : 'text') };
       if (!n && row) issue('warn', 'jn_missing', `Junction ${no} (table) drawing में नहीं मिला`, { jn: no, x: row.x, y: row.y });
       jlist.push(rec);
     }
     if (pipes) {
       for (const p of pipes) for (const j of [p.from, p.to]) if (!allJ.has(j)) { allJ.add(j); jlist.push({ no: j, x: null, y: null, gl: null, found: false, source: 'pipe-table' }); }
+    } else if (lines.some((l) => l.match === 'auto')) {
+      // Survey / unlabelled drawing: ensure every endpoint junction of auto lines is in jlist so GLs & map pins attach
+      for (const l of lines) {
+        for (const nid of [l.from, l.to]) {
+          if (!nid || allJ.has(nid)) continue;
+          const n = g.nodes.get(nid);
+          if (!n) continue;
+          allJ.add(nid);
+          const hasNodeGl = n.gl !== null && n.gl !== undefined && n.glSource !== 'pipe-interp' && n._rawGl !== null;
+          jlist.push({ no: nid, x: n.x, y: n.y, gl: hasNodeGl ? n.gl : null, glSource: hasNodeGl ? 'drawing' : null, found: true, source: 'auto' });
+        }
+      }
+    }
+
+    // Automatic GL (Ground Level) assignment from drawing elevation texts via spatial grid
+    const glTexts = Road ? Road.extractGlTexts(parsed, scale) : [];
+    if (glTexts.length) {
+      const textR = o.textRadius || 15;
+      const glRadius = Math.max(8, Math.min(20, textR * 0.85));
+      const glGrid = new Map();
+      const gkKey = (ix, iy) => `${ix},${iy}`;
+      for (let gi = 0; gi < glTexts.length; gi++) {
+        const gt = glTexts[gi];
+        const k = gkKey(Math.floor(gt.x / glRadius), Math.floor(gt.y / glRadius));
+        let arr = glGrid.get(k);
+        if (!arr) { arr = []; glGrid.set(k, arr); }
+        arr.push(gi);
+      }
+      const glPairs = [];
+      for (let ji = 0; ji < jlist.length; ji++) {
+        const j = jlist[ji];
+        if (!j.found || (j.gl !== null && j.gl !== undefined) || !Number.isFinite(j.x) || !Number.isFinite(j.y)) continue;
+        const gx = Math.floor(j.x / glRadius), gy = Math.floor(j.y / glRadius);
+        for (let ix = gx - 1; ix <= gx + 1; ix++) {
+          for (let iy = gy - 1; iy <= gy + 1; iy++) {
+            const arr = glGrid.get(gkKey(ix, iy));
+            if (!arr) continue;
+            for (let ai = 0; ai < arr.length; ai++) {
+              const gi = arr[ai];
+              const gt = glTexts[gi];
+              if (Math.abs(gt.x - j.x) > glRadius || Math.abs(gt.y - j.y) > glRadius) continue;
+              const d = Math.hypot(gt.x - j.x, gt.y - j.y);
+              if (d <= glRadius) glPairs.push({ a: ji, b: gi, d: d + (gt.explicit ? 0 : glRadius * 0.5) });
+            }
+          }
+        }
+      }
+      for (const p of pairGreedy(glPairs)) {
+        jlist[p.a].gl = glTexts[p.b].value;
+        jlist[p.a].glSource = 'drawing';
+      }
     }
 
     const ok = lines.filter((l) => l.status === 'ok').length;
@@ -586,6 +684,7 @@
       warn: lines.filter((l) => l.status === 'warn').length,
       error: lines.filter((l) => l.status === 'error').length,
       junctions: jlist.length, junctionsFound: jlist.filter((j) => j.found).length,
+      glFound: jlist.filter((j) => j.gl !== null && j.gl !== undefined).length,
       drawingLinks: g.links.size, unusedLinks: unused.reduce((s, u) => s + u.linkIds.length, 0),
       byMatch: lines.reduce((m, l) => { m[l.match] = (m[l.match] || 0) + 1; return m; }, {}),
       mode: pipes && pipes.length ? 'table' : 'drawing'
@@ -698,6 +797,35 @@
     const key = (q) => q.x.toFixed(6) + ',' + q.y.toFixed(6);
     const endsAt = new Map();
     for (const l of base.lines) if (l.pts && l.pts.length > 1) for (const e of ends(l)) { const k = key(e); if (!endsAt.has(k)) endsAt.set(k, []); endsAt.get(k).push(l); }
+    let lineGrid = null;
+    const ensureLineGrid = () => {
+      if (lineGrid) return lineGrid;
+      const cSize = 40;
+      const g = new Map();
+      const bboxes = [];
+      for (let li = 0; li < base.lines.length; li++) {
+        const l = base.lines[li];
+        if (!l.pts || l.pts.length < 2) { bboxes.push(null); continue; }
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const q of l.pts) {
+          if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x;
+          if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y;
+        }
+        bboxes.push({ x0, y0, x1, y1 });
+        const i0 = Math.floor((x0 - 0.1) / cSize), i1 = Math.floor((x1 + 0.1) / cSize);
+        const j0 = Math.floor((y0 - 0.1) / cSize), j1 = Math.floor((y1 + 0.1) / cSize);
+        if ((i1 - i0 + 1) * (j1 - j0 + 1) > 400) continue;
+        for (let ix = i0; ix <= i1; ix++) {
+          for (let iy = j0; iy <= j1; iy++) {
+            const k = `${ix},${iy}`;
+            let arr = g.get(k); if (!arr) { arr = []; g.set(k, arr); }
+            arr.push(li);
+          }
+        }
+      }
+      lineGrid = { cSize, g, bboxes };
+      return lineGrid;
+    };
     const suspects = [];
     for (const j of base.junctions) {
       j.mid = false; j.loose = false; j.suspect = false; j.suspectWith = null;
@@ -707,12 +835,27 @@
         if (ls.length === 2 && ls.some((l) => l.match === 'auto')) { j.suspect = true; j.suspectWith = ls.map((l) => l.no); suspects.push(j); }
       }
       if (!j.found || j.x === null) continue;
+      if ((endsAt.get(key(j)) || []).length > 0) continue;
       const P = { x: j.x, y: j.y };
+      const lg = ensureLineGrid();
+      const gx = Math.floor(P.x / lg.cSize), gy = Math.floor(P.y / lg.cSize);
       let atEnd = false, inside = null;
-      for (const l of base.lines) {
-        if (!l.pts || l.pts.length < 2) continue;
-        if (ends(l).some((e) => same(e, P))) { atEnd = true; break; }
-        if (!inside && Geom.distToPolyline(P.x, P.y, l.pts).dist < 1e-3) inside = l.no;
+      const checkedLines = new Set();
+      for (let ix = gx - 1; ix <= gx + 1 && !atEnd; ix++) {
+        for (let iy = gy - 1; iy <= gy + 1 && !atEnd; iy++) {
+          const arr = lg.g.get(`${ix},${iy}`);
+          if (!arr) continue;
+          for (let ai = 0; ai < arr.length; ai++) {
+            const li = arr[ai];
+            if (checkedLines.has(li)) continue;
+            checkedLines.add(li);
+            const bb = lg.bboxes[li];
+            if (!bb || P.x < bb.x0 - 0.1 || P.x > bb.x1 + 0.1 || P.y < bb.y0 - 0.1 || P.y > bb.y1 + 0.1) continue;
+            const l = base.lines[li];
+            if (ends(l).some((e) => same(e, P))) { atEnd = true; break; }
+            if (!inside && Geom.distToPolyline(P.x, P.y, l.pts).dist < 1e-3) inside = l.no;
+          }
+        }
       }
       if (!atEnd && inside) { j.mid = true; j.midLine = inside; out.push(j); }
       else if (!atEnd) j.loose = true;

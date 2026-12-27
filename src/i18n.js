@@ -202,7 +202,13 @@
     'सही Lat, Lon / DMS / Google Maps लिंक लिखें': 'Enter valid Lat, Lon / DMS / Google Maps link',
     'KML फ़ाइल में कोई पिन (Placemark Point) नहीं मिला': 'No Placemark Point pins found in KML file',
     'KML बनाने से पहले GPS कैलिब्रेशन सेट करें': 'Set GPS calibration before exporting KML',
-    'कंट्रोल बिंदु बहुत पास-पास हैं — बेहतर सटीकता के लिए नक्शे के विपरीत कोनों से बिंदु चुनें': 'Control points are clustered closely — pick points near opposite corners for better accuracy'
+    'कंट्रोल बिंदु बहुत पास-पास हैं — बेहतर सटीकता के लिए नक्शे के विपरीत कोनों से बिंदु चुनें': 'Control points are clustered closely — pick points near opposite corners for better accuracy',
+    'समानांतर सड़क किनारी हटाएँ (मुख्य पाइप रखें)': 'Remove parallel road edges (keep main pipes)',
+    'सड़क से सेंटरलाइन बनाएं': 'Build centerlines from roads',
+    'सर्वे ड्रॉइंग (केवल सड़क किनारी, बीच की पाइप नहीं) से बीच की लाइन और GL निकालें': 'Extract centerlines and GL from survey drawing (road edges only, no center pipe)',
+    '(सड़क किनारी)': '(road edge)',
+    'अज्ञात': 'unknown',
+    'समानांतर सड़क किनारी नहीं मिली — सही सड़क layers चुनें': 'No parallel road edges found — select the road edge layers'
   };
 
   // ---- templates: {n} = a value; the English side uses the same numbers ----
@@ -337,6 +343,13 @@
     ['Google Earth KML बनी ({1} lines, {2} laid, {3} HSC)', 'Google Earth KML saved ({1} lines, {2} laid, {3} HSC)'],
     ['ड्रॉइंग स्केल और GPS दूरी में {1} % अंतर है (स्केल {2}) — बिंदु या Drawing scale जाँचें', 'Drawing scale and GPS distance differ by {1} % (scale {2}) — check points or drawing scale'],
     ['औसत त्रुटि अधिक है ({1} m) — बिंदु {2} ({3} m) दोबारा जाँचें', 'High RMS error ({1} m) — re-check point {2} ({3} m)'],
+    ['· {1} सड़क किनारी layers बाहर रखीं', '· {1} road-edge layers excluded'],
+    ['· {1} सड़क किनारी हटाईं ({2} km)', '· {1} road edges stripped ({2} km)'],
+    ['· {1} मिक्स-लेयर पाइप जोड़ीं', '· {1} mixed-layer pipes rescued'],
+    ['सड़क सेंटरलाइन: {1} junctions, {2} हिस्से ({3} km, औसत चौड़ाई {4} m, {5} GL)', 'Road centerlines: {1} junctions, {2} pieces ({3} km, avg width {4} m, {5} GL)'],
+    ['सर्वे ड्राइंग पहचानी गई ({1} सड़क layers चुनीं · {2} L-लेबल · {3} GL) — "सड़क से सेंटरलाइन बनाएं" दबाएँ', 'Survey drawing detected ({1} road layers picked · {2} L-labels · {3} GL) — press "Build centerlines from roads"'],
+    ['(सड़क किनारी · {1})', '(road edge · {1})'],
+    ['सड़क: {1}', 'Road: {1}'],
     ['{1}: {2} / {3} / {4} {5}', null] // item rows of the bill panel: translate the item part only (handled below)
   ].filter((x) => x[1] !== null);
 
